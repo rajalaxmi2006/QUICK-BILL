@@ -1,37 +1,171 @@
-<?php require_once __DIR__ . '/../config/db.php';
+<?php
+
+require_once __DIR__ . '/../config/db.php';
+
 auth();
-function csrf()
-{
-    return '<input type="hidden" name="csrf" value="' . $_SESSION['csrf'] . '">';
-}
-function posted()
-{
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') return false;
-    if (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) exit('Invalid request. Reload the page.');
-    return true;
-}
+
+/* Fetch multiple database rows */
 function all($sql, $args = [])
 {
     global $db;
-    $q = $db->prepare($sql);
-    $q->execute($args);
-    return $q->fetchAll();
+
+    $stmt = $db->prepare($sql);
+    $stmt->execute($args);
+
+    return $stmt->fetchAll();
 }
-function table($heads, $rows)
+
+/* Fetch one database row */
+function one($sql, $args = [])
 {
-    echo '<table><tr><th>' . implode('</th><th>', $heads) . '</th></tr>';
-    foreach ($rows as $r) echo '<tr><td>' . implode('</td><td>', $r) . '</td></tr>';
-    echo $rows ? '</table>' : '</table><p>No records yet.</p>';
+    global $db;
+
+    $stmt = $db->prepare($sql);
+    $stmt->execute($args);
+
+    return $stmt->fetch();
 }
+
+/* Format Indian currency */
+function money($amount)
+{
+    return '₹' . number_format((float)$amount, 2);
+}
+
+$currentPage = basename($_SERVER['PHP_SELF']);
+
+$navigation = [
+    'dashboard.php' => [
+        'label' => 'Dashboard',
+        'icon' => 'layout-dashboard'
+    ],
+    'pos.php' => [
+        'label' => 'POS Billing',
+        'icon' => 'scan-barcode'
+    ],
+    'products.php' => [
+        'label' => 'Products',
+        'icon' => 'package'
+    ],
+    'inventory.php' => [
+        'label' => 'Inventory',
+        'icon' => 'warehouse'
+    ],
+    'sales.php' => [
+        'label' => 'Sales History',
+        'icon' => 'receipt'
+    ]
+];
+
 ?>
-<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>QuickBill POS</title>
-<link rel="stylesheet" href="assets/css/style.css">
-<header><b>QuickBill POS</b>
-    <nav><a href="dashboard.php">Dashboard</a><a href="pos.php">Billing</a><a href="products.php">Products</a><a href="inventory.php">Inventory</a><a href="sales.php">Sales</a><a href="logout.php">Log out</a></nav>
-</header>
-<script src="https://cdn.jsdelivr.net/npm/lucide@0.468.0/dist/umd/lucide.min.js"></script>
-<script src="assets/js/nav.js"></script>
-<div class="page">
+
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+        content="width=device-width, initial-scale=1.0">
+
+    <title>QuickBill POS</title>
+
+    <meta name="theme-color" content="#0f172a">
+
+    <link rel="stylesheet"
+        href="/quickbill-pos/assets/css/style.css?v=1">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+
+    <link rel="preconnect"
+        href="https://fonts.gstatic.com"
+        crossorigin>
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet">
+
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+</head>
+
+<body>
+
+    <header class="main-header">
+
+        <div class="header-container">
+
+            <a href="dashboard.php" class="brand">
+
+                <div class="brand-icon">
+                    <i data-lucide="shopping-bag"></i>
+                </div>
+
+                <div class="brand-text">
+                    <strong>QuickBill</strong>
+                    <span>POS SYSTEM</span>
+                </div>
+
+            </a>
+
+            <nav class="main-nav">
+
+                <?php foreach ($navigation as $url => $item): ?>
+
+                    <a href="<?= e($url) ?>"
+                        class="<?= $currentPage === $url ? 'active' : '' ?>">
+
+                        <i data-lucide="<?= e($item['icon']) ?>"></i>
+
+                        <span><?= e($item['label']) ?></span>
+
+                    </a>
+
+                <?php endforeach; ?>
+
+            </nav>
+
+            <div class="header-user">
+
+                <div class="user-avatar">
+                    <i data-lucide="user"></i>
+                </div>
+
+                <div class="user-info">
+                    <strong>
+                        <?= e($_SESSION['user']['name'] ?? 'User') ?>
+                    </strong>
+                    <span>Administrator</span>
+                </div>
+
+                <a href="logout.php"
+                    class="logout-link"
+                    title="Logout">
+
+                    <i data-lucide="log-out"></i>
+
+                </a>
+
+            </div>
+
+        </div>
+
+    </header>
+
+    <main class="page">
+
+        <script>
+            document.addEventListener('DOMContentLoaded', function() {
+                if (window.lucide) {
+                    lucide.createIcons();
+                }
+            });
+        </script>
+<div class="video-overlayer">
+        <div class="video-background">
+    <video autoplay muted loop playsinline>
+        <source src="/quickbill-pos/assets/video/sale4.mp4"
+                type="video/mp4">
+    </video>
+</div>
+</div>

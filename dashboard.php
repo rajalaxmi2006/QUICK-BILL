@@ -1,18 +1,328 @@
-<?php require 'includes/header.php';
-$t = all('SELECT COUNT(*) n,COALESCE(SUM(total),0) s FROM sales WHERE DATE(created_at)=CURDATE()')[0];
-$a = all('SELECT COALESCE(SUM(total),0) s FROM sales')[0]['s'];
-$p = all('SELECT COUNT(*) n FROM products')[0]['n'];
-echo '<div class="cards">';
-foreach (["Sales today" => '₹' . $t['s'], "Bills today" => $t['n'], "Products" => $p, "Total revenue" => '₹' . $a] as $k => $v) echo "<div class=box>$k<h2>$v</h2></div>";
-echo '</div><div class=box><h3>Sales, last 7 days</h3>';
-$days = all('SELECT DATE(created_at) d,SUM(total) s FROM sales WHERE created_at>=CURDATE()-INTERVAL 6 DAY GROUP BY d ORDER BY d');
-$max = max(array_column($days, 's') ?: [1]);
-foreach ($days as $d) echo "<p>{$d['d']}: ₹{$d['s']}<span class=bar style='width:" . ($d['s'] / $max * 100) . "%'></span></p>";
-if (!$days) echo '<p>No sales yet.</p>';
-echo '</div><div class=box><h3>Low stock</h3>';
-table(['Product', 'Stock'], array_map(fn($r) => [($r['image']?'<img src="'.e($r['image']).'" width=40> ':'').e($r['name']), "<b class=err>{$r['stock']}</b>"], all('SELECT * FROM products WHERE stock<=5 ORDER BY stock')));
-echo '</div><div class=box><h3>Top selling</h3>';
-table(['Product', 'Sold'], array_map(fn($r) => [e($r['name']), $r['q']], all('SELECT MAX(name) name,SUM(qty) q FROM sale_items GROUP BY product_id ORDER BY q DESC LIMIT 5')));
-echo '</div><div class=box><h3>Recent bills</h3>';
-table(['Invoice', 'Total'], array_map(fn($r) => ["<a href='receipt.php?id={$r['id']}'>{$r['invoice_no']}</a>", '₹' . $r['total']], all('SELECT * FROM sales ORDER BY id DESC LIMIT 5')));
-echo '</div></div>';
+<?php
+
+require_once __DIR__ . '/includes/header.php';
+
+// Total products
+$totalProducts = (int)$db->query("
+    SELECT COUNT(*) FROM products
+")->fetchColumn();
+
+// Total inventory units
+$totalStock = (int)$db->query("
+    SELECT COALESCE(SUM(stock), 0) FROM products
+")->fetchColumn();
+
+// Low stock products (5 or fewer)
+$lowStock = (int)$db->query("
+    SELECT COUNT(*) FROM products
+    WHERE stock <= 5
+")->fetchColumn();
+
+// Today's sales
+$todaySales = one("
+    SELECT
+        COUNT(*) AS bills,
+        COALESCE(SUM(total), 0) AS revenue
+    FROM sales
+    WHERE DATE(created_at) = CURDATE()
+");
+
+// Overall revenue
+$totalRevenue = (float)$db->query("
+    SELECT COALESCE(SUM(total), 0)
+    FROM sales
+")->fetchColumn();
+
+// Recent sales
+$recentSales = all("
+    SELECT
+        s.id,
+        s.invoice_no,
+        s.total,
+        s.created_at,
+        u.name AS cashier
+    FROM sales s
+    LEFT JOIN users u ON u.id = s.user_id
+    ORDER BY s.id DESC
+    LIMIT 6
+");
+
+// Top-selling products
+$topProducts = all("
+    SELECT
+        si.name,
+        SUM(si.qty) AS sold_qty,
+        SUM(si.total) AS revenue
+    FROM sale_items si
+    GROUP BY si.product_id, si.name
+    ORDER BY sold_qty DESC
+    LIMIT 5
+");
+
+?>
+
+<div class="dashboard">
+
+    <div class="dash-welcome">
+
+        <div>
+            <span class="dash-eyebrow">STORE OVERVIEW</span>
+
+            <h1 style="color:aqua;">
+                Welcome back,
+                <?= e($_SESSION['user']['name'] ?? 'Admin') ?>!
+            </h1>
+
+            <p>
+                Here's what's happening with your store today.
+            </p>
+        </div>
+
+        <a href="pos.php" class="dash-primary-btn">
+            <i data-lucide="scan-barcode"></i>
+            Open POS
+        </a>
+
+    </div>
+
+    <!-- Statistics -->
+
+    <div class="stats-grid">
+
+        <div class="stat-card">
+            <div class="stat-icon purple">
+                <i data-lucide="package"></i>
+            </div>
+
+            <div>
+                <span>Total Products</span>
+                <h2><?= number_format($totalProducts) ?></h2>
+                <small>Products in catalogue</small>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-icon blue">
+                <i data-lucide="boxes"></i>
+            </div>
+
+            <div>
+                <span>Stock Units</span>
+                <h2><?= number_format($totalStock) ?></h2>
+                <small>Total available inventory</small>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-icon orange">
+                <i data-lucide="alert-triangle"></i>
+            </div>
+
+            <div>
+                <span>Low Stock</span>
+                <h2><?= number_format($lowStock) ?></h2>
+                <small>Products with 5 or fewer units</small>
+            </div>
+        </div>
+
+        <div class="stat-card">
+            <div class="stat-icon green">
+                <i data-lucide="indian-rupee"></i>
+            </div>
+
+            <div>
+                <span>Today's Revenue</span>
+                <h2><?= money($todaySales['revenue'] ?? 0) ?></h2>
+                <small>
+                    <?= number_format((int)($todaySales['bills'] ?? 0)) ?>
+                    bills today
+                </small>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Revenue summary -->
+
+    <div class="dashboard-revenue-card">
+
+        <div>
+            <span>Lifetime Sales Revenue</span>
+            <h2><?= money($totalRevenue) ?></h2>
+            <p>Total recorded sales across all transactions</p>
+        </div>
+
+        <div class="revenue-icon">
+            <i data-lucide="trending-up"></i>
+        </div>
+
+    </div>
+
+    <!-- Dashboard panels -->
+
+    <div class="dashboard-panels">
+
+        <!-- Recent transactions -->
+
+        <section class="dashboard-panel">
+
+            <div class="panel-heading">
+
+                <div>
+                    <h2>Recent Transactions</h2>
+                    <p>Latest completed sales</p>
+                </div>
+
+                <a href="sales.php">View all</a>
+
+            </div>
+
+            <div class="dashboard-table-wrap">
+
+                <table class="dashboard-table">
+
+                    <thead>
+                        <tr>
+                            <th>Invoice</th>
+                            <th>Cashier</th>
+                            <th>Amount</th>
+                            <th>Date</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        <?php if (empty($recentSales)): ?>
+
+                            <tr>
+                                <td colspan="4" class="empty-state">
+                                    No sales recorded yet.
+                                </td>
+                            </tr>
+
+                        <?php else: ?>
+
+                            <?php foreach ($recentSales as $sale): ?>
+
+                                <tr>
+                                    <td>
+                                        <strong>
+                                            <?= e($sale['invoice_no']) ?>
+                                        </strong>
+                                    </td>
+
+                                    <td><?= e($sale['cashier'] ?? 'Unknown') ?></td>
+
+                                    <td>
+                                        <strong><?= money($sale['total']) ?></strong>
+                                    </td>
+
+                                    <td>
+                                        <?= date('d M, h:i A', strtotime($sale['created_at'])) ?>
+                                    </td>
+                                </tr>
+
+                            <?php endforeach; ?>
+
+                        <?php endif; ?>
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        </section>
+
+        <!-- Top products -->
+
+        <section class="dashboard-panel">
+
+            <div class="panel-heading">
+
+                <div>
+                    <h2>Top Selling Products</h2>
+                    <p>Products ranked by quantity sold</p>
+                </div>
+
+                <i data-lucide="trophy"></i>
+
+            </div>
+
+            <div class="top-products-list">
+
+                <?php if (empty($topProducts)): ?>
+
+                    <div class="empty-state">
+                        No product sales available yet.
+                    </div>
+
+                <?php else: ?>
+
+                    <?php foreach ($topProducts as $index => $product): ?>
+
+                        <div class="top-product-item">
+
+                            <div class="top-product-rank">
+                                <?= $index + 1 ?>
+                            </div>
+
+                            <div class="top-product-info">
+                                <strong><?= e($product['name']) ?></strong>
+                                <span>
+                                    <?= number_format($product['sold_qty']) ?>
+                                    units sold
+                                </span>
+                            </div>
+
+                            <strong class="top-product-revenue">
+                                <?= money($product['revenue']) ?>
+                            </strong>
+
+                        </div>
+
+                    <?php endforeach; ?>
+
+                <?php endif; ?>
+
+            </div>
+
+        </section>
+
+    </div>
+
+    <!-- Quick actions -->
+
+    <section class="dashboard-quick-actions">
+
+        <h2>Quick Actions</h2>
+
+        <div class="quick-action-grid">
+
+            <a href="pos.php">
+                <i data-lucide="scan-barcode"></i>
+                <span>New Sale</span>
+            </a>
+
+            <a href="products.php">
+                <i data-lucide="package-plus"></i>
+                <span>Add Product</span>
+            </a>
+
+            <a href="inventory.php">
+                <i data-lucide="warehouse"></i>
+                <span>Manage Stock</span>
+            </a>
+
+            <a href="sales.php">
+                <i data-lucide="receipt"></i>
+                <span>Sales History</span>
+            </a>
+
+        </div>
+
+    </section>
+
+</div>
+
+<?php require_once __DIR__ . '/includes/footer.php'; ?>
