@@ -24,7 +24,7 @@ $products = all("
         <div>
             <span class="pos-eyebrow">QUICKBILL CHECKOUT</span>
             <h1 style="color:aqua;">Point of Sale</h1>
-            <p>Scan products, manage your cart and complete sales.</p>
+            <p style="color: white;">Scan products, manage your cart and complete sales.</p>
         </div>
 
         <div class="pos-status">

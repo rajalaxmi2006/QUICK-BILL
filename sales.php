@@ -149,7 +149,7 @@ require_once __DIR__ . '/includes/header.php';
     <div class="sales-heading">
         <div>
             <h1 style="color:aqua;">Sales History</h1>
-            <p>Review transactions, revenue and payment details.</p>
+            <p style="color: white;">Review transactions, revenue and payment details.</p>
         </div>
     </div>
 

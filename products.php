@@ -417,9 +417,9 @@ require_once __DIR__ . '/includes/header.php';
 
   <div class="products-heading">
     <div>
-      <span class="products-eyebrow" style="color:white;">INVENTORY MANAGEMENT</span>
+      <span class="products-eyebrow" style="color:blue;">INVENTORY MANAGEMENT</span>
       <h1 style="color:aqua;">Products</h1>
-      <p>Manage your products, pricing and stock in one place.</p>
+      <p style="color: white;">Manage your products, pricing and stock in one place.</p>
     </div>
 
     <a href="#product-form" class="product-add-btn">

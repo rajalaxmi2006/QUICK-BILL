@@ -73,7 +73,7 @@ $topProducts = all("
                 <?= e($_SESSION['user']['name'] ?? 'Admin') ?>!
             </h1>
 
-            <p>
+            <p style="color: white;">
                 Here's what's happening with your store today.
             </p>
         </div>

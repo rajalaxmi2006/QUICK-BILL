@@ -139,7 +139,7 @@ require_once __DIR__ . '/includes/header.php';
   <div class="inventory-heading">
     <div>
       <h1 style="color:aqua;">Inventory Management</h1>
-      <p>Monitor stock levels and manage product stock movements.</p>
+      <p style="color: white;">Monitor stock levels and manage product stock movements.</p>
     </div>
   </div>
 
