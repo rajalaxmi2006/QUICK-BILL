@@ -1,0 +1,18 @@
+<?php require 'includes/header.php';
+$t = all('SELECT COUNT(*) n,COALESCE(SUM(total),0) s FROM sales WHERE DATE(created_at)=CURDATE()')[0];
+$a = all('SELECT COALESCE(SUM(total),0) s FROM sales')[0]['s'];
+$p = all('SELECT COUNT(*) n FROM products')[0]['n'];
+echo '<div class="cards">';
+foreach (["Sales today" => '₹' . $t['s'], "Bills today" => $t['n'], "Products" => $p, "Total revenue" => '₹' . $a] as $k => $v) echo "<div class=box>$k<h2>$v</h2></div>";
+echo '</div><div class=box><h3>Sales, last 7 days</h3>';
+$days = all('SELECT DATE(created_at) d,SUM(total) s FROM sales WHERE created_at>=CURDATE()-INTERVAL 6 DAY GROUP BY d ORDER BY d');
+$max = max(array_column($days, 's') ?: [1]);
+foreach ($days as $d) echo "<p>{$d['d']}: ₹{$d['s']}<span class=bar style='width:" . ($d['s'] / $max * 100) . "%'></span></p>";
+if (!$days) echo '<p>No sales yet.</p>';
+echo '</div><div class=box><h3>Low stock</h3>';
+table(['Product', 'Stock'], array_map(fn($r) => [($r['image']?'<img src="'.e($r['image']).'" width=40> ':'').e($r['name']), "<b class=err>{$r['stock']}</b>"], all('SELECT * FROM products WHERE stock<=5 ORDER BY stock')));
+echo '</div><div class=box><h3>Top selling</h3>';
+table(['Product', 'Sold'], array_map(fn($r) => [e($r['name']), $r['q']], all('SELECT MAX(name) name,SUM(qty) q FROM sale_items GROUP BY product_id ORDER BY q DESC LIMIT 5')));
+echo '</div><div class=box><h3>Recent bills</h3>';
+table(['Invoice', 'Total'], array_map(fn($r) => ["<a href='receipt.php?id={$r['id']}'>{$r['invoice_no']}</a>", '₹' . $r['total']], all('SELECT * FROM sales ORDER BY id DESC LIMIT 5')));
+echo '</div></div>';

@@ -1,0 +1,202 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    15px system-ui,
+    sans-serif;
+  background: #f3f7f5;
+  color: #12271f;
+}
+
+/* Sidebar */
+body:has(header) {
+  padding-left: 200px;
+}
+header {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 200px;
+  background: #0f5c46;
+  color: #fff;
+  padding: 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+header nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+header nav a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  color: #fff;
+  text-decoration: none;
+  border-radius: 18px;
+}
+header nav a:hover {
+  background: #0f7a5a;
+}
+
+/* Layout */
+main {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 16px;
+  padding: 16px;
+}
+.page {
+  padding: 16px;
+  display: grid;
+  gap: 16px;
+}
+.cards,
+.grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  align-items: end;
+}
+.box,
+dialog {
+  background: #fff;
+  border: 0;
+  border-radius: 18px;
+  padding: 18px;
+  box-shadow: 0 2px 10px #12271f18;
+  overflow-x: auto;
+}
+
+/* Forms and buttons */
+input,
+select {
+  width: 100%;
+  padding: 10px;
+  margin: 5px 0;
+  border: 1px solid #c5d8cf;
+  border-radius: 14px;
+  font: inherit;
+}
+button {
+  background: #0f7a5a;
+  color: #fff;
+  border: 0;
+  border-radius: 18px;
+  padding: 9px 13px;
+  cursor: pointer;
+  font: inherit;
+}
+button:disabled {
+  opacity: 0.4;
+}
+
+/* Billing */
+#results button {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 6px;
+  background: #f3f5f9;
+  color: inherit;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+td,
+th {
+  padding: 7px;
+  border-bottom: 1px solid #e3e7ef;
+  text-align: left;
+}
+td input {
+  width: 70px;
+}
+#totals {
+  text-align: right;
+}
+h2 {
+  color: #12804a;
+}
+.err {
+  color: #c62828;
+}
+.bar {
+  display: block;
+  height: 10px;
+  background: #0f7a5a;
+  border-radius: 5px;
+}
+
+/* Login and payment window */
+.login {
+  max-width: 340px;
+  margin: 12vh auto;
+}
+dialog {
+  width: min(420px, 95vw);
+}
+
+/* Receipt */
+.receipt {
+  width: 80mm;
+  margin: 16px auto;
+  padding: 3mm;
+  background: #fff;
+  color: #000;
+  font: 12px monospace;
+  text-align: center;
+}
+.receipt b {
+  float: right;
+}
+.noprint {
+  text-align: center;
+}
+
+/* Small screens */
+@media (max-width: 800px) {
+  body:has(header) {
+    padding-left: 0;
+  }
+  header {
+    position: static;
+    width: auto;
+  }
+  header nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  main {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Printing */
+@media print {
+  @page {
+    margin: 0;
+  }
+  body {
+    background: #fff;
+  }
+  body:has(header) {
+    padding-left: 0;
+  }
+  header,
+  .noprint {
+    display: none;
+  }
+  .receipt {
+    width: 100%;
+    max-width: 80mm;
+    margin: 0;
+  }
+}
