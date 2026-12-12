@@ -1,911 +1,742 @@
 <?php
+/**
+ * QuickBill POS — product management.
+ * File: products.php
+ *
+ *   products.php                      list, search, filter by category
+ *   products.php?action=add           add form
+ *   products.php?action=edit&id=5     edit form
+ *   products.php?action=view&id=5     product details
+ *   POST action=save | delete         create/update or delete a product
+ */
 
-require_once __DIR__ . '/config/db.php';
-auth();
+define('QB_APP', true);
+require __DIR__ . '/includes/auth.php';
+require_login();
 
-$message = '';
-$messageType = 'success';
-$editProduct = null;
+$pdo = db();
+$action = $_GET['action'] ?? 'list';
+$errors = [];
+$old = null;
 
-// Handle product actions
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+$categories = $pdo->query('SELECT id, name FROM categories ORDER BY name')->fetchAll();
+$categoryIds = array_map('intval', array_column($categories, 'id'));
 
-  try {
+/* --------------------------------------------------------------------------
+ * POST: save / delete
+ * -------------------------------------------------------------------------- */
+if (is_post()) {
+    csrf_verify();
+    $postAction = $_POST['action'] ?? '';
 
-    // CSRF validation
-    if (
-      !isset($_POST['csrf']) ||
-      !hash_equals($_SESSION['csrf'], $_POST['csrf'])
-    ) {
-      throw new Exception('Invalid request. Please refresh the page.');
-    }
-
-    // -----------------------------------
-    // DELETE PRODUCT
-    // -----------------------------------
-
-    if (isset($_POST['delete_id'])) {
-
-      $id = (int) $_POST['delete_id'];
-
-      if ($id <= 0) {
-        throw new Exception('Invalid product selected.');
-      }
-
-      $db->beginTransaction();
-
-      // Prevent deleting products already used in sales
-      $stmt = $db->prepare(
-        "SELECT COUNT(*) FROM sale_items WHERE product_id = ?"
-      );
-      $stmt->execute([$id]);
-
-      if ((int) $stmt->fetchColumn() > 0) {
-        throw new Exception(
-          'This product has sales history and cannot be deleted. You can set its stock to zero instead.'
-        );
-      }
-
-      // Delete stock history first
-      $stmt = $db->prepare(
-        "DELETE FROM stock_history WHERE product_id = ?"
-      );
-      $stmt->execute([$id]);
-
-      // Delete product
-      $stmt = $db->prepare(
-        "DELETE FROM products WHERE id = ?"
-      );
-      $stmt->execute([$id]);
-
-      if ($stmt->rowCount() === 0) {
-        throw new Exception('Product not found.');
-      }
-
-      $db->commit();
-
-      header('Location: products.php?deleted=1');
-      exit;
-    }
-
-    // -----------------------------------
-    // ADD OR UPDATE PRODUCT
-    // -----------------------------------
-
-    $id = (int) ($_POST['id'] ?? 0);
-
-    $name = trim($_POST['name'] ?? '');
-    $sku = trim($_POST['sku'] ?? '');
-    $barcode = trim($_POST['barcode'] ?? '');
-    $category = trim($_POST['category'] ?? '');
-
-    $purchaseInput = trim($_POST['purchase_price'] ?? '');
-    $sellingInput = trim($_POST['selling_price'] ?? '');
-    $gstInput = trim($_POST['gst'] ?? '');
-    $stockInput = trim($_POST['stock'] ?? '');
-
-    if (
-      $name === '' ||
-      $sku === '' ||
-      $barcode === '' ||
-      $category === ''
-    ) {
-      throw new Exception('Please fill in all required fields.');
-    }
-
-    if (
-      strlen($name) > 120 ||
-      strlen($sku) > 40 ||
-      strlen($barcode) > 40
-    ) {
-      throw new Exception('One or more product fields exceed the allowed length.');
-    }
-
-    if (
-      !is_numeric($purchaseInput) ||
-      !is_numeric($sellingInput) ||
-      !is_numeric($gstInput) ||
-      !ctype_digit($stockInput)
-    ) {
-      throw new Exception('Please enter valid product values.');
-    }
-
-    $purchase = (float) $purchaseInput;
-    $selling = (float) $sellingInput;
-    $gst = (float) $gstInput;
-    $stock = (int) $stockInput;
-
-    if (
-      !is_finite($purchase) ||
-      !is_finite($selling) ||
-      !is_finite($gst) ||
-      $purchase < 0 ||
-      $selling < 0 ||
-      $gst < 0 ||
-      $gst > 100 ||
-      $stock < 0
-    ) {
-      throw new Exception('Please enter valid prices, GST and stock.');
-    }
-
-    $db->beginTransaction();
-
-    // Find or create category
-    $stmt = $db->prepare(
-      "SELECT id FROM categories WHERE name = ?"
-    );
-    $stmt->execute([$category]);
-
-    $categoryId = $stmt->fetchColumn();
-
-    if (!$categoryId) {
-
-      $stmt = $db->prepare(
-        "INSERT INTO categories (name) VALUES (?)"
-      );
-
-      $stmt->execute([$category]);
-
-      $categoryId = $db->lastInsertId();
-    }
-
-    // Check whether product exists while editing
-    if ($id > 0) {
-
-      $stmt = $db->prepare(
-        "SELECT id FROM products WHERE id = ?"
-      );
-      $stmt->execute([$id]);
-
-      if (!$stmt->fetchColumn()) {
-        throw new Exception('Product not found.');
-      }
-
-      $stmt = $db->prepare("
-                UPDATE products SET
-                    name = ?,
-                    sku = ?,
-                    barcode = ?,
-                    category_id = ?,
-                    purchase_price = ?,
-                    selling_price = ?,
-                    gst = ?,
-                    stock = ?
-                WHERE id = ?
-            ");
-
-      $stmt->execute([
-        $name,
-        $sku,
-        $barcode,
-        $categoryId,
-        $purchase,
-        $selling,
-        $gst,
-        $stock,
-        $id
-      ]);
-
-      $pid = $id;
-    } else {
-
-      $stmt = $db->prepare("
-                INSERT INTO products (
-                    name,
-                    sku,
-                    barcode,
-                    category_id,
-                    purchase_price,
-                    selling_price,
-                    gst,
-                    stock
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ");
-
-      $stmt->execute([
-        $name,
-        $sku,
-        $barcode,
-        $categoryId,
-        $purchase,
-        $selling,
-        $gst,
-        $stock
-      ]);
-
-      $pid = (int) $db->lastInsertId();
-    }
-
-    // -----------------------------------
-    // PRODUCT IMAGE UPLOAD
-    // -----------------------------------
-
-    if (
-      isset($_FILES['image']) &&
-      $_FILES['image']['error'] !== UPLOAD_ERR_NO_FILE
-    ) {
-
-      if ($_FILES['image']['error'] !== UPLOAD_ERR_OK) {
-        throw new Exception('Image upload failed.');
-      }
-
-      if ($_FILES['image']['size'] > 3 * 1024 * 1024) {
-        throw new Exception('Image must be smaller than 3 MB.');
-      }
-
-      $imageInfo = getimagesize($_FILES['image']['tmp_name']);
-
-      if (
-        !$imageInfo ||
-        !in_array($imageInfo[2], [
-          IMAGETYPE_JPEG,
-          IMAGETYPE_PNG,
-          IMAGETYPE_WEBP
-        ], true)
-      ) {
-        throw new Exception('Only JPG, PNG and WEBP images are allowed.');
-      }
-
-      $extensions = [
-        IMAGETYPE_JPEG => 'jpg',
-        IMAGETYPE_PNG => 'png',
-        IMAGETYPE_WEBP => 'webp'
-      ];
-
-      $extension = $extensions[$imageInfo[2]];
-
-      $folder = __DIR__ . '/assets/images/';
-
-      if (!is_dir($folder)) {
-        if (!mkdir($folder, 0755, true)) {
-          throw new Exception('Could not create image folder.');
+    if ($postAction === 'delete') {
+        $id = parse_int_range($_POST['id'] ?? '', 1, PHP_INT_MAX);
+        $stmt = $pdo->prepare('SELECT id, name, image FROM products WHERE id = ?');
+        $stmt->execute([$id ?? 0]);
+        $product = $stmt->fetch();
+        if ($product) {
+            // Sold invoices keep their own copy of the product name and prices
+            // (sale_items), so deleting a product never damages sales history.
+            $pdo->prepare('DELETE FROM products WHERE id = ?')->execute([$product['id']]);
+            delete_product_image($product['image']);
+            flash('success', 'Product "' . $product['name'] . '" deleted.');
+        } else {
+            flash('error', 'That product no longer exists.');
         }
-      }
-
-      $fileName = 'product_' . $pid . '_' .
-        bin2hex(random_bytes(5)) . '.' . $extension;
-
-      $destination = $folder . $fileName;
-
-      if (!move_uploaded_file(
-        $_FILES['image']['tmp_name'],
-        $destination
-      )) {
-        throw new Exception('Could not save product image.');
-      }
-
-      $imagePath = 'assets/images/' . $fileName;
-
-      $stmt = $db->prepare(
-        "UPDATE products SET image = ? WHERE id = ?"
-      );
-
-      $stmt->execute([$imagePath, $pid]);
+        redirect('products.php');
     }
 
-    $db->commit();
+    if ($postAction === 'save') {
+        $id = parse_int_range($_POST['id'] ?? '', 1, PHP_INT_MAX);
+        $existing = null;
+        if ($id) {
+            $stmt = $pdo->prepare('SELECT * FROM products WHERE id = ?');
+            $stmt->execute([$id]);
+            $existing = $stmt->fetch();
+            if (!$existing) {
+                flash('error', 'That product no longer exists.');
+                redirect('products.php');
+            }
+        }
 
-    header('Location: products.php?saved=1');
+        // ---- Read & validate every field on the server ----
+        $old = [
+            'id'                  => $id,
+            'name'                => clean_text($_POST['name'] ?? '', 190),
+            'brand'               => clean_text($_POST['brand'] ?? '', 120),
+            'category_id'         => parse_int_range($_POST['category_id'] ?? '', 1, PHP_INT_MAX),
+            'sku'                 => clean_text($_POST['sku'] ?? '', 64),
+            'barcode'             => normalize_barcode($_POST['barcode'] ?? ''),
+            'description'         => clean_multiline($_POST['description'] ?? '', 2000),
+            'purchase_price'      => trim((string) ($_POST['purchase_price'] ?? '')),
+            'selling_price'       => trim((string) ($_POST['selling_price'] ?? '')),
+            'gst_percent'         => trim((string) ($_POST['gst_percent'] ?? '')),
+            'stock_qty'           => trim((string) ($_POST['stock_qty'] ?? '0')),
+            'low_stock_threshold' => trim((string) ($_POST['low_stock_threshold'] ?? '')),
+            'unit'                => clean_text($_POST['unit'] ?? '', 20),
+            'image'               => $existing['image'] ?? null,
+        ];
+
+        if (mb_strlen($old['name']) < 2) {
+            $errors['name'] = 'Enter a product name (at least 2 characters).';
+        }
+
+        if ($old['category_id'] !== null && !in_array($old['category_id'], $categoryIds, true)) {
+            $errors['category_id'] = 'Choose a valid category.';
+        }
+
+        if ($old['sku'] !== '') {
+            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._\-\/]{0,63}$/', $old['sku'])) {
+                $errors['sku'] = 'SKU may contain letters, numbers, dots, dashes, slashes and underscores.';
+            } else {
+                $stmt = $pdo->prepare('SELECT id FROM products WHERE sku = ? AND id <> ?');
+                $stmt->execute([$old['sku'], $id ?? 0]);
+                if ($stmt->fetchColumn()) {
+                    $errors['sku'] = 'Another product already uses this SKU.';
+                }
+            }
+        }
+
+        if ($old['barcode'] !== '') {
+            if (!is_acceptable_barcode($old['barcode'])) {
+                $errors['barcode'] = 'A barcode must be 3 to 128 characters long.';
+            } else {
+                $clash = find_product_by_barcode($pdo, $old['barcode'], null, $id);
+                if ($clash) {
+                    $errors['barcode'] = 'This barcode already belongs to "' . $clash['name'] . '".';
+                }
+            }
+        }
+
+        $purchase = $old['purchase_price'] === '' ? '0.00' : parse_money($old['purchase_price']);
+        if ($purchase === null) {
+            $errors['purchase_price'] = 'Enter a valid purchase price (for example 95.50).';
+        }
+
+        $selling = parse_money($old['selling_price']);
+        if ($selling === null || (float) $selling <= 0) {
+            $errors['selling_price'] = 'Enter a selling price greater than zero.';
+        }
+
+        $gst = $old['gst_percent'] === '' ? '0.00' : parse_gst($old['gst_percent']);
+        if ($gst === null) {
+            $errors['gst_percent'] = 'GST must be between 0 and 100.';
+        }
+
+        $threshold = $old['low_stock_threshold'] === ''
+            ? DEFAULT_LOW_STOCK_THRESHOLD
+            : parse_int_range($old['low_stock_threshold'], 0, 100000);
+        if ($threshold === null) {
+            $errors['low_stock_threshold'] = 'The low-stock level must be a whole number from 0 to 100000.';
+        }
+
+        $initialStock = 0;
+        if (!$existing) {
+            $initialStock = parse_int_range($old['stock_qty'] === '' ? '0' : $old['stock_qty'], 0, 1000000);
+            if ($initialStock === null) {
+                $errors['stock_qty'] = 'Opening stock must be a whole number from 0 to 1,000,000.';
+            }
+        }
+
+        $unit = $old['unit'] !== '' ? $old['unit'] : 'pcs';
+
+        // ---- Image upload (optional) ----
+        $newImage = null;
+        $hasUpload = isset($_FILES['image']) && ($_FILES['image']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+        if ($hasUpload && !$errors) {
+            $upload = save_uploaded_product_image($_FILES['image']);
+            if ($upload['ok']) {
+                $newImage = $upload['file'];
+            } else {
+                $errors['image'] = $upload['error'];
+            }
+        } elseif ($hasUpload) {
+            $errors['image'] = $errors['image'] ?? 'Fix the errors above, then choose the image again.';
+        }
+        $removeImage = !empty($_POST['remove_image']);
+
+        if (!$errors) {
+            $pdo->beginTransaction();
+            try {
+                $sku = $old['sku'] !== '' ? $old['sku'] : ($existing['sku'] ?? generate_sku($pdo));
+                $barcode = $old['barcode'] !== '' ? $old['barcode'] : null;
+
+                if ($existing) {
+                    $image = $existing['image'];
+                    if ($newImage !== null) {
+                        $image = $newImage;
+                    } elseif ($removeImage) {
+                        $image = null;
+                    }
+                    // The remembered barcode type only stays valid while the barcode is unchanged.
+                    $barcodeFormat = $barcode === $existing['barcode'] ? $existing['barcode_format'] : null;
+                    $pdo->prepare(
+                        'UPDATE products SET category_id = ?, name = ?, brand = ?, sku = ?, barcode = ?, barcode_format = ?, description = ?,
+                                purchase_price = ?, selling_price = ?, gst_percent = ?, low_stock_threshold = ?, unit = ?, image = ?
+                         WHERE id = ?'
+                    )->execute([
+                        $old['category_id'], $old['name'], $old['brand'] !== '' ? $old['brand'] : null, $sku, $barcode, $barcodeFormat,
+                        $old['description'] !== '' ? $old['description'] : null,
+                        $purchase, $selling, $gst, $threshold, $unit, $image, $existing['id'],
+                    ]);
+                    $pdo->commit();
+                    if ($image !== $existing['image']) {
+                        delete_product_image($existing['image']);
+                    }
+                    flash('success', 'Product "' . $old['name'] . '" updated.');
+                    redirect('products.php?action=view&id=' . (int) $existing['id']);
+                }
+
+                $pdo->prepare(
+                    'INSERT INTO products (category_id, name, brand, sku, barcode, description, purchase_price, selling_price,
+                                           gst_percent, stock_qty, low_stock_threshold, unit, image, source)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)'
+                )->execute([
+                    $old['category_id'], $old['name'], $old['brand'] !== '' ? $old['brand'] : null, $sku, $barcode,
+                    $old['description'] !== '' ? $old['description'] : null,
+                    $purchase, $selling, $gst, $threshold, $unit, $newImage, 'manual',
+                ]);
+                $newId = (int) $pdo->lastInsertId();
+                if ($initialStock > 0) {
+                    change_stock($pdo, $newId, $initialStock, 'initial', 'Opening stock when the product was created', current_user_id());
+                }
+                $pdo->commit();
+                flash('success', 'Product "' . $old['name'] . '" added.');
+                redirect('products.php?action=view&id=' . $newId);
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                delete_product_image($newImage);
+                if ($e instanceof PDOException && $e->getCode() === '23000') {
+                    $errors['general'] = 'Another product already uses this SKU or barcode.';
+                } else {
+                    throw $e;
+                }
+            }
+        }
+
+        // Validation failed: show the form again with the entered values.
+        $action = $existing ? 'edit' : 'add';
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * GET: load data for the selected view
+ * -------------------------------------------------------------------------- */
+$product = null;
+if (in_array($action, ['edit', 'view'], true)) {
+    $id = $old['id'] ?? parse_int_range($_GET['id'] ?? '', 1, PHP_INT_MAX);
+    $stmt = $pdo->prepare(
+        'SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ?'
+    );
+    $stmt->execute([$id ?? 0]);
+    $product = $stmt->fetch();
+    if (!$product) {
+        flash('error', 'Product not found.');
+        redirect('products.php');
+    }
+}
+
+$pageScripts = ['assets/vendor/html5-qrcode.min.js', 'assets/js/barcode-scanner.js', 'assets/js/products.js'];
+$activeNav = 'products';
+
+/* ==========================================================================
+ * VIEW: add / edit form
+ * ========================================================================== */
+if ($action === 'add' || $action === 'edit') {
+    $isEdit = $action === 'edit';
+    $form = $old ?? ($isEdit ? $product : [
+        'id' => null, 'name' => '', 'brand' => '', 'category_id' => null, 'sku' => '',
+        'barcode' => normalize_barcode($_GET['barcode'] ?? ''), 'description' => '',
+        'purchase_price' => '', 'selling_price' => '', 'gst_percent' => (string) DEFAULT_GST_PERCENT,
+        'stock_qty' => '0', 'low_stock_threshold' => (string) DEFAULT_LOW_STOCK_THRESHOLD, 'unit' => 'pcs', 'image' => null,
+    ]);
+    $imageUrl = product_image_url($form['image'] ?? null);
+
+    $pageTitle = $isEdit ? 'Edit product' : 'Add product';
+    $pageSubtitle = $isEdit ? $product['name'] : 'Create a new item for your catalog';
+    require __DIR__ . '/includes/header.php';
+    ?>
+    <a href="<?= $isEdit ? 'products.php?action=view&id=' . (int) $product['id'] : 'products.php' ?>" class="back-link">
+        <i data-lucide="arrow-left"></i>Back
+    </a>
+
+    <form method="post" action="products.php<?= $isEdit ? '?action=edit&id=' . (int) $product['id'] : '?action=add' ?>"
+          enctype="multipart/form-data" class="form-grid" id="productForm" novalidate>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save">
+        <input type="hidden" name="id" value="<?= $isEdit ? (int) $product['id'] : '' ?>">
+        <input type="hidden" name="MAX_FILE_SIZE" value="<?= (int) PRODUCT_IMAGE_MAX_BYTES ?>">
+
+        <?php if ($errors): ?>
+            <div class="alert alert-error form-grid-full" role="alert">
+                <i data-lucide="circle-alert"></i>
+                <div>
+                    <strong>Please fix the following:</strong>
+                    <ul class="plain-list">
+                        <?php foreach ($errors as $message): ?>
+                            <li><?= e($message) ?></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
+            </div>
+        <?php endif; ?>
+
+        <div class="card">
+            <div class="card-head"><div><h2>Product details</h2><p>What the cashier sees while billing</p></div></div>
+            <div class="card-body form-stack">
+                <div class="field<?= isset($errors['name']) ? ' has-error' : '' ?>">
+                    <label for="name">Product name <span class="req">*</span></label>
+                    <input type="text" id="name" name="name" value="<?= e($form['name']) ?>" maxlength="190" required>
+                </div>
+
+                <div class="field-row">
+                    <div class="field">
+                        <label for="brand">Brand</label>
+                        <input type="text" id="brand" name="brand" value="<?= e($form['brand'] ?? '') ?>" maxlength="120" placeholder="Optional">
+                    </div>
+                    <div class="field<?= isset($errors['category_id']) ? ' has-error' : '' ?>">
+                        <label for="category_id">Category</label>
+                        <select id="category_id" name="category_id">
+                            <option value="">Uncategorised</option>
+                            <?php foreach ($categories as $category): ?>
+                                <option value="<?= (int) $category['id'] ?>" <?= (int) ($form['category_id'] ?? 0) === (int) $category['id'] ? 'selected' : '' ?>>
+                                    <?= e($category['name']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="field-row">
+                    <div class="field<?= isset($errors['sku']) ? ' has-error' : '' ?>">
+                        <label for="sku">SKU</label>
+                        <input type="text" id="sku" name="sku" value="<?= e($form['sku']) ?>" maxlength="64" spellcheck="false"
+                               placeholder="<?= $isEdit ? '' : 'Leave empty to auto-generate' ?>">
+                        <small class="hint">Your own stock code. Must be unique.</small>
+                    </div>
+                    <div class="field<?= isset($errors['barcode']) ? ' has-error' : '' ?>">
+                        <label for="barcode">Barcode</label>
+                        <div class="input-group">
+                            <input type="text" id="barcode" name="barcode" value="<?= e($form['barcode'] ?? '') ?>" maxlength="128"
+                                   inputmode="text" spellcheck="false" autocomplete="off" placeholder="Scan or type">
+                            <button type="button" class="btn btn-secondary" id="scanBarcodeBtn" title="Scan with camera">
+                                <i data-lucide="scan-line"></i><span>Scan</span>
+                            </button>
+                        </div>
+                        <small class="hint">Stored as text, so leading zeros are kept.</small>
+                    </div>
+                </div>
+
+                <div class="field">
+                    <label for="description">Description</label>
+                    <textarea id="description" name="description" rows="3" maxlength="2000" placeholder="Optional"><?= e($form['description'] ?? '') ?></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="form-side">
+            <div class="card">
+                <div class="card-head"><div><h2>Pricing &amp; tax</h2>
+                        <p><?= PRICES_INCLUDE_GST ? 'Selling price includes GST' : 'GST is added on top of the selling price' ?></p></div></div>
+                <div class="card-body form-stack">
+                    <div class="field-row">
+                        <div class="field<?= isset($errors['purchase_price']) ? ' has-error' : '' ?>">
+                            <label for="purchase_price">Purchase price (<?= e(CURRENCY_SYMBOL) ?>)</label>
+                            <input type="number" id="purchase_price" name="purchase_price" value="<?= e($form['purchase_price']) ?>"
+                                   min="0" step="0.01" inputmode="decimal" placeholder="0.00">
+                        </div>
+                        <div class="field<?= isset($errors['selling_price']) ? ' has-error' : '' ?>">
+                            <label for="selling_price">Selling price (<?= e(CURRENCY_SYMBOL) ?>) <span class="req">*</span></label>
+                            <input type="number" id="selling_price" name="selling_price" value="<?= e($form['selling_price']) ?>"
+                                   min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required>
+                        </div>
+                    </div>
+                    <div class="field-row">
+                        <div class="field<?= isset($errors['gst_percent']) ? ' has-error' : '' ?>">
+                            <label for="gst_percent">GST %</label>
+                            <input type="number" id="gst_percent" name="gst_percent" value="<?= e($form['gst_percent'] === '' ? '' : pct($form['gst_percent'])) ?>"
+                                   min="0" max="100" step="0.01" inputmode="decimal" list="gstRates">
+                            <datalist id="gstRates"><option value="0"><option value="5"><option value="12"><option value="18"><option value="28"></datalist>
+                        </div>
+                        <div class="field">
+                            <label>Margin</label>
+                            <output class="readout" id="marginReadout">—</output>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head"><div><h2>Stock</h2><p>Quantities are tracked in the stock ledger</p></div></div>
+                <div class="card-body form-stack">
+                    <div class="field-row">
+                        <?php if ($isEdit): ?>
+                            <div class="field">
+                                <label>Available stock</label>
+                                <output class="readout"><?= (int) $product['stock_qty'] ?> <?= e($product['unit']) ?></output>
+                                <small class="hint"><a href="inventory.php?adjust=<?= (int) $product['id'] ?>">Adjust stock</a> — every change needs a reason.</small>
+                            </div>
+                        <?php else: ?>
+                            <div class="field<?= isset($errors['stock_qty']) ? ' has-error' : '' ?>">
+                                <label for="stock_qty">Opening stock</label>
+                                <input type="number" id="stock_qty" name="stock_qty" value="<?= e($form['stock_qty']) ?>" min="0" max="1000000" step="1" inputmode="numeric">
+                            </div>
+                        <?php endif; ?>
+                        <div class="field<?= isset($errors['low_stock_threshold']) ? ' has-error' : '' ?>">
+                            <label for="low_stock_threshold">Low-stock alert at</label>
+                            <input type="number" id="low_stock_threshold" name="low_stock_threshold" value="<?= e($form['low_stock_threshold']) ?>" min="0" max="100000" step="1" inputmode="numeric">
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="unit">Unit</label>
+                        <input type="text" id="unit" name="unit" value="<?= e($form['unit']) ?>" maxlength="20" list="unitList" placeholder="pcs">
+                        <datalist id="unitList"><option value="pcs"><option value="pkt"><option value="box"><option value="btl"><option value="kg"><option value="pack"></datalist>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head"><div><h2>Image</h2><p>JPG, PNG, WEBP or GIF · up to 2 MB</p></div></div>
+                <div class="card-body form-stack">
+                    <div class="image-picker<?= isset($errors['image']) ? ' has-error' : '' ?>">
+                        <div class="image-preview" id="imagePreview">
+                            <?php if ($imageUrl): ?>
+                                <img src="<?= e($imageUrl) ?>" alt="Current product image">
+                            <?php else: ?>
+                                <i data-lucide="image"></i>
+                            <?php endif; ?>
+                        </div>
+                        <div class="image-picker-controls">
+                            <label class="btn btn-secondary btn-sm" for="image"><i data-lucide="upload"></i>Choose image</label>
+                            <input type="file" id="image" name="image" accept="image/jpeg,image/png,image/webp,image/gif" class="visually-hidden">
+                            <?php if ($imageUrl): ?>
+                                <label class="check"><input type="checkbox" name="remove_image" value="1"><span>Remove current image</span></label>
+                            <?php endif; ?>
+                            <small class="hint" id="imageName">No file chosen</small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="form-actions form-grid-full sticky-actions">
+            <a href="<?= $isEdit ? 'products.php?action=view&id=' . (int) $product['id'] : 'products.php' ?>" class="btn btn-ghost">Cancel</a>
+            <button type="submit" class="btn btn-primary"><i data-lucide="check"></i><?= $isEdit ? 'Save changes' : 'Add product' ?></button>
+        </div>
+    </form>
+    <?php
+    $pageData = ['view' => 'product-form'];
+    require __DIR__ . '/includes/footer.php';
     exit;
-  } catch (Throwable $e) {
-
-    if ($db->inTransaction()) {
-      $db->rollBack();
-    }
-
-    if (
-      $e instanceof PDOException &&
-      $e->getCode() === '23000'
-    ) {
-      $message = 'SKU or barcode already exists. Please use unique values.';
-    } else {
-      $message = $e->getMessage();
-    }
-
-    $messageType = 'error';
-  }
 }
 
-// -----------------------------------
-// SUCCESS MESSAGES
-// -----------------------------------
+/* ==========================================================================
+ * VIEW: product details
+ * ========================================================================== */
+if ($action === 'view') {
+    $stmt = $pdo->prepare(
+        'SELECT COALESCE(SUM(quantity), 0) AS units, COALESCE(SUM(line_total), 0) AS revenue, COUNT(DISTINCT sale_id) AS bills
+         FROM sale_items WHERE product_id = ?'
+    );
+    $stmt->execute([$product['id']]);
+    $salesStats = $stmt->fetch();
 
-if (isset($_GET['saved'])) {
-  $message = 'Product saved successfully.';
+    $stmt = $pdo->prepare(
+        'SELECT h.*, u.name AS user_name FROM stock_history h LEFT JOIN users u ON u.id = h.user_id
+         WHERE h.product_id = ? ORDER BY h.id DESC LIMIT 8'
+    );
+    $stmt->execute([$product['id']]);
+    $movements = $stmt->fetchAll();
+    $typeLabels = stock_type_labels();
+
+    $imageUrl = product_image_url($product['image']);
+    $margin = (float) $product['selling_price'] - (float) $product['purchase_price'];
+    $marginPct = (float) $product['selling_price'] > 0 ? $margin / (float) $product['selling_price'] * 100 : 0;
+
+    $pageTitle = 'Product details';
+    $pageSubtitle = $product['sku'];
+    require __DIR__ . '/includes/header.php';
+    ?>
+    <a href="products.php" class="back-link"><i data-lucide="arrow-left"></i>All products</a>
+
+    <div class="detail-grid">
+        <div class="card detail-hero">
+            <div class="detail-image">
+                <?php if ($imageUrl): ?>
+                    <img src="<?= e($imageUrl) ?>" alt="<?= e($product['name']) ?>">
+                <?php else: ?>
+                    <span class="thumb-fallback" data-hue="<?= (int) ($product['category_id'] ?? 0) ?>"><?= e(mb_strtoupper(mb_substr($product['name'], 0, 1))) ?></span>
+                <?php endif; ?>
+            </div>
+            <div class="detail-main">
+                <div class="detail-tags">
+                    <span class="chip"><?= e($product['category_name'] ?? 'Uncategorised') ?></span>
+                    <?= stock_badge($product) ?>
+                    <?php if ($product['source'] === 'external_lookup'): ?>
+                        <span class="chip chip-info" title="Details were suggested by an online product catalog and confirmed by a cashier">
+                            <i data-lucide="globe"></i><?= e($product['external_source'] ?: 'Online catalog') ?>
+                        </span>
+                    <?php elseif ($product['source'] === 'scanner_manual'): ?>
+                        <span class="chip chip-info"><i data-lucide="scan-barcode"></i>Added from scanner</span>
+                    <?php endif; ?>
+                </div>
+                <h2><?= e($product['name']) ?></h2>
+                <?php if ($product['brand']): ?><p class="muted"><?= e($product['brand']) ?></p><?php endif; ?>
+                <p class="detail-price"><?= e(money($product['selling_price'])) ?>
+                    <small><?= PRICES_INCLUDE_GST ? 'incl.' : '+' ?> <?= e(pct($product['gst_percent'])) ?>% GST</small></p>
+                <?php if ($product['description']): ?>
+                    <p class="detail-desc"><?= nl2br(e($product['description'])) ?></p>
+                <?php endif; ?>
+                <div class="detail-actions">
+                    <a href="products.php?action=edit&id=<?= (int) $product['id'] ?>" class="btn btn-primary"><i data-lucide="pencil"></i>Edit</a>
+                    <a href="inventory.php?adjust=<?= (int) $product['id'] ?>" class="btn btn-secondary"><i data-lucide="arrow-up-down"></i>Adjust stock</a>
+                    <form method="post" action="products.php" class="inline-form"
+                          data-confirm="Delete “<?= e($product['name']) ?>”? Its stock history is removed too. Past invoices are not affected."
+                          data-confirm-label="Delete product">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="delete">
+                        <input type="hidden" name="id" value="<?= (int) $product['id'] ?>">
+                        <button type="submit" class="btn btn-danger-ghost"><i data-lucide="trash-2"></i>Delete</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><div><h2>Identification</h2></div></div>
+            <dl class="kv card-body">
+                <div><dt>SKU</dt><dd class="mono"><?= e($product['sku']) ?></dd></div>
+                <div><dt>Barcode</dt><dd class="mono"><?= $product['barcode'] !== null ? e($product['barcode']) : '—' ?></dd></div>
+                <?php if ($product['barcode_format']): ?>
+                    <div><dt>Barcode type</dt><dd><?= e(str_replace('_', '-', $product['barcode_format'])) ?></dd></div>
+                <?php endif; ?>
+                <div><dt>Unit</dt><dd><?= e($product['unit']) ?></dd></div>
+                <div><dt>Added</dt><dd><?= e(qb_date($product['created_at'])) ?></dd></div>
+                <div><dt>Last updated</dt><dd><?= e(qb_date($product['updated_at'])) ?></dd></div>
+            </dl>
+        </div>
+
+        <div class="card">
+            <div class="card-head"><div><h2>Pricing &amp; stock</h2></div></div>
+            <dl class="kv card-body">
+                <div><dt>Purchase price</dt><dd><?= e(money($product['purchase_price'])) ?></dd></div>
+                <div><dt>Selling price</dt><dd><?= e(money($product['selling_price'])) ?></dd></div>
+                <div><dt>GST</dt><dd><?= e(pct($product['gst_percent'])) ?>%</dd></div>
+                <div><dt>Margin</dt><dd><?= e(money($margin)) ?> (<?= number_format($marginPct, 1) ?>%)</dd></div>
+                <div><dt>Available stock</dt><dd><strong><?= (int) $product['stock_qty'] ?></strong> <?= e($product['unit']) ?></dd></div>
+                <div><dt>Low-stock alert at</dt><dd><?= (int) $product['low_stock_threshold'] ?></dd></div>
+                <div><dt>Units sold</dt><dd><?= (int) $salesStats['units'] ?> in <?= (int) $salesStats['bills'] ?> bill(s)</dd></div>
+                <div><dt>Sales value</dt><dd><?= e(money($salesStats['revenue'])) ?></dd></div>
+            </dl>
+        </div>
+
+        <div class="card detail-wide">
+            <div class="card-head">
+                <div><h2>Recent stock movement</h2><p>Latest ledger entries for this product</p></div>
+                <a href="inventory.php?tab=history&product_id=<?= (int) $product['id'] ?>" class="btn btn-ghost btn-sm">Full history<i data-lucide="arrow-right"></i></a>
+            </div>
+            <?php if ($movements): ?>
+                <div class="table-wrap">
+                    <table class="table">
+                        <thead><tr><th>Date</th><th>Type</th><th>Reason</th><th class="num">Change</th><th class="num">Stock after</th><th>By</th></tr></thead>
+                        <tbody>
+                        <?php foreach ($movements as $move): ?>
+                            <tr>
+                                <td class="nowrap"><?= e(qb_date($move['created_at'], 'd M Y, h:i A')) ?></td>
+                                <td><?= e($typeLabels[$move['type']] ?? $move['type']) ?></td>
+                                <td><?= e($move['reason']) ?></td>
+                                <td class="num strong <?= (int) $move['change_qty'] >= 0 ? 'text-success' : 'text-danger' ?>">
+                                    <?= ((int) $move['change_qty'] > 0 ? '+' : '') . (int) $move['change_qty'] ?></td>
+                                <td class="num"><?= (int) $move['stock_after'] ?></td>
+                                <td><?= e($move['user_name'] ?? '—') ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php else: ?>
+                <div class="empty empty-sm"><i data-lucide="history"></i><h3>No stock movement yet</h3><p>Stock additions, sales and adjustments will be listed here.</p></div>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php
+    $pageData = ['view' => 'product-detail'];
+    require __DIR__ . '/includes/footer.php';
+    exit;
 }
 
-if (isset($_GET['deleted'])) {
-  $message = 'Product deleted successfully.';
-}
+/* ==========================================================================
+ * VIEW: product list
+ * ========================================================================== */
+$search = clean_text($_GET['q'] ?? '', 100);
+$categoryFilter = $_GET['category'] ?? '';
+$stockFilter = $_GET['stock'] ?? '';
+$page = parse_int_range($_GET['page'] ?? '1', 1, 100000) ?? 1;
+$perPage = 12;
 
-// -----------------------------------
-// EDIT PRODUCT
-// -----------------------------------
-
-if (isset($_GET['edit'])) {
-
-  $stmt = $db->prepare("
-        SELECT p.*, c.name AS category_name
-        FROM products p
-        LEFT JOIN categories c ON c.id = p.category_id
-        WHERE p.id = ?
-    ");
-
-  $stmt->execute([(int) $_GET['edit']]);
-
-  $editProduct = $stmt->fetch(PDO::FETCH_ASSOC);
-
-  if (!$editProduct) {
-    $message = 'Product not found.';
-    $messageType = 'error';
-  }
-}
-
-// -----------------------------------
-// SEARCH PRODUCTS
-// -----------------------------------
-
-$search = trim($_GET['search'] ?? '');
-
-$sql = "
-    SELECT p.*, c.name AS category_name
-    FROM products p
-    LEFT JOIN categories c ON c.id = p.category_id
-";
-
+$where = [];
 $params = [];
-
 if ($search !== '') {
-
-  $sql .= "
-        WHERE p.name LIKE ?
-        OR p.sku LIKE ?
-        OR p.barcode LIKE ?
-        OR c.name LIKE ?
-    ";
-
-  $term = "%{$search}%";
-
-  $params = [
-    $term,
-    $term,
-    $term,
-    $term
-  ];
+    $like = '%' . addcslashes($search, '\\%_') . '%';
+    $where[] = '(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ? OR p.brand LIKE ?)';
+    array_push($params, $like, $like, $like, $like);
 }
+if ($categoryFilter === 'none') {
+    $where[] = 'p.category_id IS NULL';
+} elseif (($categoryId = parse_int_range($categoryFilter, 1, PHP_INT_MAX)) !== null) {
+    $where[] = 'p.category_id = ?';
+    $params[] = $categoryId;
+} else {
+    $categoryFilter = '';
+}
+if ($stockFilter === 'low') {
+    $where[] = 'p.stock_qty > 0 AND p.stock_qty <= p.low_stock_threshold';
+} elseif ($stockFilter === 'out') {
+    $where[] = 'p.stock_qty <= 0';
+} else {
+    $stockFilter = '';
+}
+$whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
-$sql .= " ORDER BY p.id DESC";
-
-$stmt = $db->prepare($sql);
+$stmt = $pdo->prepare("SELECT COUNT(*) FROM products p $whereSql");
 $stmt->execute($params);
+$total = (int) $stmt->fetchColumn();
+$pages = max(1, (int) ceil($total / $perPage));
+$page = min($page, $pages);
+$offset = ($page - 1) * $perPage;
 
-$products = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-// -----------------------------------
-// DASHBOARD STATISTICS
-// -----------------------------------
-
-$stats = $db->query("
-    SELECT
-        COUNT(*) AS total_products,
-        COALESCE(SUM(stock), 0) AS total_stock,
-        COALESCE(
-            SUM(CASE WHEN stock <= 5 THEN 1 ELSE 0 END),
-            0
-        ) AS low_stock,
-        COALESCE(SUM(selling_price * stock), 0) AS stock_value
-    FROM products
-")->fetch(PDO::FETCH_ASSOC);
-
-// -----------------------------------
-// CATEGORIES
-// -----------------------------------
-
-$categoryStmt = $db->query(
-  "SELECT name FROM categories ORDER BY name"
+$stmt = $pdo->prepare(
+    "SELECT p.*, c.name AS category_name
+     FROM products p LEFT JOIN categories c ON c.id = p.category_id
+     $whereSql ORDER BY p.name ASC LIMIT $perPage OFFSET $offset"
 );
+$stmt->execute($params);
+$products = $stmt->fetchAll();
 
-$categories = $categoryStmt->fetchAll(PDO::FETCH_ASSOC);
+$queryBase = array_filter(['q' => $search, 'category' => $categoryFilter, 'stock' => $stockFilter], 'strlen');
 
-// Load header only after all POST processing
-require_once __DIR__ . '/includes/header.php';
-
+$pageTitle = 'Products';
+$pageSubtitle = number_format($total) . ' product' . ($total === 1 ? '' : 's') . ($where ? ' match your filters' : ' in the catalog');
+require __DIR__ . '/includes/header.php';
 ?>
 
-<div class="products-page">
-
-  <div class="products-heading">
-    <div>
-      <span class="products-eyebrow" style="color:blue;">INVENTORY MANAGEMENT</span>
-      <h1 style="color:aqua;">Products</h1>
-      <p style="color: white;">Manage your products, pricing and stock in one place.</p>
-    </div>
-
-    <a href="#product-form" class="product-add-btn">
-      <i data-lucide="plus"></i>
-      Add Product
-    </a>
-  </div>
-
-  <?php if ($message): ?>
-    <div class="product-alert <?= e($messageType) ?>">
-      <i data-lucide="<?= $messageType === 'success' ? 'check-circle' : 'alert-circle' ?>"></i>
-      <?= e($message) ?>
-    </div>
-  <?php endif; ?>
-
-  <div class="product-stats">
-
-    <div class="product-stat-card">
-      <div class="product-stat-icon purple">
-        <i data-lucide="package"></i>
-      </div>
-      <div>
-        <span>Total Products</span>
-        <h2><?= number_format($stats['total_products']) ?></h2>
-      </div>
-    </div>
-
-    <div class="product-stat-card">
-      <div class="product-stat-icon blue">
-        <i data-lucide="boxes"></i>
-      </div>
-      <div>
-        <span>Total Stock Units</span>
-        <h2><?= number_format($stats['total_stock']) ?></h2>
-      </div>
-    </div>
-
-    <div class="product-stat-card">
-      <div class="product-stat-icon orange">
-        <i data-lucide="alert-triangle"></i>
-      </div>
-      <div>
-        <span>Low Stock Products</span>
-        <h2><?= number_format($stats['low_stock']) ?></h2>
-      </div>
-    </div>
-
-    <div class="product-stat-card">
-      <div class="product-stat-icon green">
-        <i data-lucide="indian-rupee"></i>
-      </div>
-      <div>
-        <span>Stock Value</span>
-        <h2>₹<?= number_format((float) $stats['stock_value'], 2) ?></h2>
-      </div>
-    </div>
-
-  </div>
-
-  <div class="product-main-grid">
-
-    <!-- PRODUCT FORM -->
-
-    <section class="product-form-card" id="product-form">
-
-      <div class="product-section-heading">
-        <div>
-          <h2><?= $editProduct ? 'Edit Product' : 'Add New Product' ?></h2>
-          <p>Enter product information below.</p>
+<div class="toolbar">
+    <form method="get" action="products.php" class="filters" role="search">
+        <div class="input-icon filter-search">
+            <i data-lucide="search"></i>
+            <input type="search" name="q" value="<?= e($search) ?>" placeholder="Search name, SKU, barcode or brand" aria-label="Search products" maxlength="100">
         </div>
-
-        <i data-lucide="package-plus"></i>
-      </div>
-
-      <form method="POST" enctype="multipart/form-data">
-
-        <input
-          type="hidden"
-          name="csrf"
-          value="<?= e($_SESSION['csrf']) ?>">
-
-        <input
-          type="hidden"
-          name="id"
-          value="<?= (int) ($editProduct['id'] ?? 0) ?>">
-
-        <div class="product-field">
-          <label>Product Name *</label>
-
-          <input
-            type="text"
-            name="name"
-            maxlength="120"
-            required
-            placeholder="Example: Wireless Mouse"
-            value="<?= e($editProduct['name'] ?? '') ?>">
-        </div>
-
-        <div class="product-form-row">
-
-          <div class="product-field">
-            <label>SKU *</label>
-
-            <input
-              type="text"
-              name="sku"
-              maxlength="40"
-              required
-              placeholder="PRD-001"
-              value="<?= e($editProduct['sku'] ?? '') ?>">
-          </div>
-
-          <div class="product-field">
-            <label>Barcode *</label>
-
-            <input
-              type="text"
-              name="barcode"
-              maxlength="40"
-              required
-              placeholder="8901234567890"
-              value="<?= e($editProduct['barcode'] ?? '') ?>">
-          </div>
-
-        </div>
-
-        <div class="product-field">
-          <label>Category *</label>
-
-          <input
-            type="text"
-            name="category"
-            list="category-list"
-            maxlength="60"
-            required
-            placeholder="Select or type category"
-            value="<?= e($editProduct['category_name'] ?? '') ?>">
-
-          <datalist id="category-list">
-            <?php foreach ($categories as $cat): ?>
-              <option value="<?= e($cat['name']) ?>"></option>
+        <select name="category" aria-label="Filter by category" data-autosubmit>
+            <option value="">All categories</option>
+            <?php foreach ($categories as $category): ?>
+                <option value="<?= (int) $category['id'] ?>" <?= (string) $categoryFilter === (string) $category['id'] ? 'selected' : '' ?>><?= e($category['name']) ?></option>
             <?php endforeach; ?>
-          </datalist>
-        </div>
-
-        <div class="product-form-row">
-
-          <div class="product-field">
-            <label>Purchase Price (₹)</label>
-
-            <input
-              type="number"
-              name="purchase_price"
-              min="0"
-              step="0.01"
-              required
-              placeholder="0.00"
-              value="<?= e((string) ($editProduct['purchase_price'] ?? '')) ?>">
-          </div>
-
-          <div class="product-field">
-            <label>Selling Price (₹)</label>
-
-            <input
-              type="number"
-              name="selling_price"
-              min="0"
-              step="0.01"
-              required
-              placeholder="0.00"
-              value="<?= e((string) ($editProduct['selling_price'] ?? '')) ?>">
-          </div>
-
-        </div>
-
-        <div class="product-form-row">
-
-          <div class="product-field">
-            <label>GST (%)</label>
-
-            <input
-              type="number"
-              name="gst"
-              min="0"
-              max="100"
-              step="0.01"
-              required
-              placeholder="18"
-              value="<?= e((string) ($editProduct['gst'] ?? '0')) ?>">
-          </div>
-
-          <div class="product-field">
-            <label>Stock Quantity</label>
-
-            <input
-              type="number"
-              name="stock"
-              min="0"
-              required
-              placeholder="0"
-              value="<?= e((string) ($editProduct['stock'] ?? '0')) ?>">
-          </div>
-
-        </div>
-
-        <div class="product-field">
-
-          <label>Product Image</label>
-
-          <div class="product-upload-box">
-
-            <input
-              type="file"
-              name="image"
-              id="product-image"
-              accept="image/jpeg,image/png,image/webp">
-
-            <i data-lucide="cloud-upload"></i>
-
-            <strong>Choose product image</strong>
-
-            <span>JPG, PNG or WEBP · Maximum 3 MB</span>
-
-          </div>
-
-          <div id="image-preview" class="product-image-preview">
-
-            <?php if (!empty($editProduct['image'])): ?>
-
-              <img
-                src="<?= e($editProduct['image']) ?>"
-                alt="Current product image">
-
-            <?php endif; ?>
-
-          </div>
-
-        </div>
-
-        <button type="submit" class="product-submit-btn">
-
-          <i data-lucide="<?= $editProduct ? 'save' : 'plus-circle' ?>"></i>
-
-          <?= $editProduct ? 'Update Product' : 'Save Product' ?>
-
-        </button>
-
-        <?php if ($editProduct): ?>
-
-          <a href="products.php" class="product-cancel-btn">
-            Cancel Editing
-          </a>
-
+            <option value="none" <?= $categoryFilter === 'none' ? 'selected' : '' ?>>Uncategorised</option>
+        </select>
+        <select name="stock" aria-label="Filter by stock" data-autosubmit>
+            <option value="">Any stock level</option>
+            <option value="low" <?= $stockFilter === 'low' ? 'selected' : '' ?>>Low stock</option>
+            <option value="out" <?= $stockFilter === 'out' ? 'selected' : '' ?>>Out of stock</option>
+        </select>
+        <button type="submit" class="btn btn-secondary"><i data-lucide="filter"></i>Apply</button>
+        <?php if ($queryBase): ?>
+            <a href="products.php" class="btn btn-ghost">Clear</a>
         <?php endif; ?>
-
-      </form>
-
-    </section>
-
-    <!-- PRODUCT CATALOGUE -->
-
-    <section class="product-list-card">
-
-      <div class="product-section-heading">
-        <div>
-          <h2>Product Catalogue</h2>
-          <p><?= count($products) ?> products found</p>
-        </div>
-
-        <i data-lucide="layout-list"></i>
-      </div>
-
-      <form method="GET" class="product-search">
-
-        <i data-lucide="search"></i>
-
-        <input
-          type="search"
-          name="search"
-          placeholder="Search name, SKU, barcode..."
-          value="<?= e($search) ?>">
-
-        <button type="submit">Search</button>
-
-        <?php if ($search !== ''): ?>
-          <a href="products.php" class="product-clear-search">
-            Clear
-          </a>
-        <?php endif; ?>
-
-      </form>
-
-      <div class="product-table-wrap">
-
-        <table class="product-table">
-
-          <thead>
-            <tr>
-              <th>Product</th>
-              <th>SKU / Barcode</th>
-              <th>Price</th>
-              <th>Stock</th>
-              <th>GST</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-
-          <tbody>
-
-            <?php if (!$products): ?>
-
-              <tr>
-                <td colspan="6" class="product-empty">
-                  <i data-lucide="package-open"></i>
-                  <strong>No products found</strong>
-                  <span>Try another search or add a new product.</span>
-                </td>
-              </tr>
-
-            <?php endif; ?>
-
-            <?php foreach ($products as $p): ?>
-
-              <tr>
-
-                <td>
-                  <div class="product-info">
-
-                    <?php if (!empty($p['image'])): ?>
-
-                      <img
-                        src="<?= e($p['image']) ?>"
-                        alt="<?= e($p['name']) ?>">
-
-                    <?php else: ?>
-
-                      <div class="product-placeholder">
-                        <i data-lucide="package"></i>
-                      </div>
-
-                    <?php endif; ?>
-
-                    <div>
-                      <strong><?= e($p['name']) ?></strong>
-
-                      <span>
-                        <?= e($p['category_name'] ?? 'Uncategorised') ?>
-                      </span>
-                    </div>
-
-                  </div>
-                </td>
-
-                <td>
-                  <strong><?= e($p['sku']) ?></strong>
-
-                  <span class="product-barcode">
-                    <?= e($p['barcode']) ?>
-                  </span>
-                </td>
-
-                <td>
-                  <strong>
-                    ₹<?= number_format((float) $p['selling_price'], 2) ?>
-                  </strong>
-                </td>
-
-                <td>
-                  <span class="stock-badge <?= (int) $p['stock'] <= 5 ? 'low' : 'available' ?>">
-                    <?= (int) $p['stock'] ?> units
-                  </span>
-                </td>
-
-                <td>
-                  <?= number_format((float) $p['gst'], 2) ?>%
-                </td>
-
-                <td>
-
-                  <div class="product-actions">
-
-                    <a
-                      href="products.php?edit=<?= (int) $p['id'] ?>"
-                      class="product-action edit"
-                      title="Edit product">
-                      <i data-lucide="pencil"></i>
-                    </a>
-
-                    <form
-                      method="POST"
-                      onsubmit="return confirm('Delete this product? This cannot be undone.');">
-
-                      <input
-                        type="hidden"
-                        name="csrf"
-                        value="<?= e($_SESSION['csrf']) ?>">
-
-                      <input
-                        type="hidden"
-                        name="delete_id"
-                        value="<?= (int) $p['id'] ?>">
-
-                      <button
-                        type="submit"
-                        class="product-action delete"
-                        title="Delete product">
-                        <i data-lucide="trash-2"></i>
-                      </button>
-
-                    </form>
-
-                  </div>
-
-                </td>
-
-              </tr>
-
-            <?php endforeach; ?>
-
-          </tbody>
-
-        </table>
-
-      </div>
-
-    </section>
-
-  </div>
-
+    </form>
+    <a href="products.php?action=add" class="btn btn-primary"><i data-lucide="plus"></i>Add product</a>
 </div>
 
-<script>
-  document.addEventListener('DOMContentLoaded', function() {
+<div class="card">
+    <?php if ($products): ?>
+        <div class="table-wrap">
+            <table class="table table-products">
+                <thead>
+                <tr>
+                    <th>Product</th>
+                    <th>SKU / Barcode</th>
+                    <th>Category</th>
+                    <th class="num">Cost</th>
+                    <th class="num">Price</th>
+                    <th class="num">GST</th>
+                    <th class="num">Stock</th>
+                    <th class="actions-col">Actions</th>
+                </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($products as $row): ?>
+                    <?php $thumb = product_image_url($row['image']); ?>
+                    <tr>
+                        <td>
+                            <a class="cell-product" href="products.php?action=view&id=<?= (int) $row['id'] ?>">
+                                <?php if ($thumb): ?>
+                                    <img class="thumb" src="<?= e($thumb) ?>" alt="" loading="lazy">
+                                <?php else: ?>
+                                    <span class="thumb thumb-fallback" data-hue="<?= (int) ($row['category_id'] ?? 0) ?>"><?= e(mb_strtoupper(mb_substr($row['name'], 0, 1))) ?></span>
+                                <?php endif; ?>
+                                <span>
+                                    <strong><?= e($row['name']) ?></strong>
+                                    <?php if ($row['brand']): ?><small><?= e($row['brand']) ?></small><?php endif; ?>
+                                </span>
+                            </a>
+                        </td>
+                        <td>
+                            <span class="mono"><?= e($row['sku']) ?></span>
+                            <small class="mono muted block"><?= $row['barcode'] !== null ? e($row['barcode']) : 'No barcode' ?></small>
+                        </td>
+                        <td><?= $row['category_name'] ? e($row['category_name']) : '<span class="muted">—</span>' ?></td>
+                        <td class="num"><?= e(money($row['purchase_price'])) ?></td>
+                        <td class="num strong"><?= e(money($row['selling_price'])) ?></td>
+                        <td class="num"><?= e(pct($row['gst_percent'])) ?>%</td>
+                        <td class="num">
+                            <strong><?= (int) $row['stock_qty'] ?></strong>
+                            <div><?= stock_badge($row) ?></div>
+                        </td>
+                        <td class="actions-col">
+                            <a class="icon-btn" href="products.php?action=view&id=<?= (int) $row['id'] ?>" title="View details"><i data-lucide="eye"></i></a>
+                            <a class="icon-btn" href="products.php?action=edit&id=<?= (int) $row['id'] ?>" title="Edit"><i data-lucide="pencil"></i></a>
+                            <form method="post" action="products.php" class="inline-form"
+                                  data-confirm="Delete “<?= e($row['name']) ?>”? Its stock history is removed too. Past invoices are not affected."
+                                  data-confirm-label="Delete product">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="delete">
+                                <input type="hidden" name="id" value="<?= (int) $row['id'] ?>">
+                                <button type="submit" class="icon-btn danger" title="Delete"><i data-lucide="trash-2"></i></button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
 
-    const fileInput = document.getElementById('product-image');
-    const preview = document.getElementById('image-preview');
+        <?php if ($pages > 1): ?>
+            <nav class="pagination" aria-label="Pages">
+                <span class="muted">Showing <?= $offset + 1 ?>–<?= min($offset + $perPage, $total) ?> of <?= $total ?></span>
+                <div class="pagination-links">
+                    <?php if ($page > 1): ?>
+                        <a class="btn btn-ghost btn-sm" href="products.php?<?= e(http_build_query($queryBase + ['page' => $page - 1])) ?>"><i data-lucide="chevron-left"></i>Prev</a>
+                    <?php endif; ?>
+                    <span class="page-now">Page <?= $page ?> of <?= $pages ?></span>
+                    <?php if ($page < $pages): ?>
+                        <a class="btn btn-ghost btn-sm" href="products.php?<?= e(http_build_query($queryBase + ['page' => $page + 1])) ?>">Next<i data-lucide="chevron-right"></i></a>
+                    <?php endif; ?>
+                </div>
+            </nav>
+        <?php endif; ?>
+    <?php else: ?>
+        <div class="empty">
+            <i data-lucide="package-search"></i>
+            <h3><?= $where ? 'No products match your filters' : 'No products yet' ?></h3>
+            <p><?= $where ? 'Try a different search term or clear the filters.' : 'Add your first product, or scan a barcode in the POS to create one.' ?></p>
+            <a href="<?= $where ? 'products.php' : 'products.php?action=add' ?>" class="btn btn-primary btn-sm">
+                <?= $where ? 'Clear filters' : 'Add product' ?>
+            </a>
+        </div>
+    <?php endif; ?>
+</div>
 
-    if (!fileInput || !preview) {
-      return;
-    }
-
-    fileInput.addEventListener('change', function() {
-
-      const file = this.files[0];
-
-      if (!file) {
-        return;
-      }
-
-      const allowedTypes = [
-        'image/jpeg',
-        'image/png',
-        'image/webp'
-      ];
-
-      if (!allowedTypes.includes(file.type)) {
-        alert('Only JPG, PNG and WEBP images are allowed.');
-        this.value = '';
-        return;
-      }
-
-      if (file.size > 3 * 1024 * 1024) {
-        alert('Image must be smaller than 3 MB.');
-        this.value = '';
-        return;
-      }
-
-      const reader = new FileReader();
-
-      reader.onload = function(event) {
-
-        preview.innerHTML = '';
-
-        const image = document.createElement('img');
-
-        image.src = event.target.result;
-        image.alt = 'Product preview';
-
-        preview.appendChild(image);
-      };
-
-      reader.readAsDataURL(file);
-
-    });
-
-  });
-</script>
-
-<?php require_once __DIR__ . '/includes/footer.php'; ?>
+<?php
+$pageData = ['view' => 'product-list'];
+require __DIR__ . '/includes/footer.php';

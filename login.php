@@ -1,202 +1,132 @@
 <?php
+/**
+ * QuickBill POS — administrator login.
+ * File: login.php
+ */
 
-require_once __DIR__ . '/config/db.php';
+define('QB_APP', true);
+require __DIR__ . '/includes/auth.php';
+
+if (current_user()) {
+    redirect('dashboard.php');
+}
 
 $error = '';
+$username = '';
 
-/* Redirect if already logged in */
-if (!empty($_SESSION['user'])) {
-  header('Location: dashboard.php');
-  exit;
-}
-
-/* Create default administrator if no users exist */
-$stmt = $db->query("SELECT COUNT(*) FROM users");
-$userCount = (int)$stmt->fetchColumn();
-
-if ($userCount === 0) {
-  $stmt = $db->prepare("
-        INSERT INTO users (username, password, name)
-        VALUES (?, ?, ?)
-    ");
-
-  $stmt->execute([
-    'admin',
-    password_hash('admin123', PASSWORD_DEFAULT),
-    'Administrator'
-  ]);
-}
-
-/* Handle login */
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-
-  $token = $_POST['csrf'] ?? '';
-
-  if (!hash_equals($_SESSION['csrf'], $token)) {
-
-    $error = 'Invalid security token. Refresh and try again.';
-  } else {
-
-    $username = trim($_POST['username'] ?? '');
-    $password = $_POST['password'] ?? '';
+if (is_post()) {
+    csrf_verify();
+    $username = clean_text($_POST['username'] ?? '', 50);
+    $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
 
     if ($username === '' || $password === '') {
-
-      $error = 'Please enter your username and password.';
+        $error = 'Enter your username and password.';
     } else {
-
-      $stmt = $db->prepare("
-                SELECT id, username, password, name
-                FROM users
-                WHERE username = ?
-                LIMIT 1
-            ");
-
-      $stmt->execute([$username]);
-
-      $user = $stmt->fetch();
-
-      if ($user && password_verify($password, $user['password'])) {
-
-        session_regenerate_id(true);
-
-        $_SESSION['user'] = [
-          'id' => $user['id'],
-          'username' => $user['username'],
-          'name' => $user['name']
-        ];
-
-        $_SESSION['csrf'] = bin2hex(random_bytes(32));
-
-        header('Location: dashboard.php');
-        exit;
-      } else {
-
-        $error = 'Incorrect username or password.';
-      }
+        $result = attempt_login($username, $password);
+        if ($result['ok']) {
+            flash('success', $result['message']);
+            redirect('dashboard.php');
+        }
+        $error = $result['message'];
     }
-  }
 }
 
+$notices = take_flashes();
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-
-  <meta charset="UTF-8">
-
-  <meta name="viewport"
-    content="width=device-width, initial-scale=1.0">
-
-  <title>Login | QuickBill POS</title>
-
-  <link rel="stylesheet"
-    href="/quickbill-pos/assets/css/style.css?v=1">
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet">
-
-  <script src="https://unpkg.com/lucide@latest"></script>
-
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#090E1F">
+    <title>Sign in · <?= e(APP_NAME) ?></title>
+    <link rel="icon" type="image/png" href="<?= e(asset('assets/images/logo.png')) ?>">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="<?= e(asset('assets/css/style.css')) ?>">
 </head>
-
-<body class="login-body">
-
-  <div class="login-container">
-
-    <div class="login-card">
-
-      <div class="login-logo">
-        <i data-lucide="shopping-bag"></i>
-      </div>
-
-      <h1>QuickBill POS</h1>
-
-      <p class="login-subtitle">
-        Sign in to manage your store
-      </p>
-
-      <?php if ($error): ?>
-
-        <div class="login-error">
-          <?= htmlspecialchars($error, ENT_QUOTES, 'UTF-8') ?>
+<body class="auth-page">
+<main class="auth-shell">
+    <section class="auth-hero" aria-hidden="true">
+        <div class="auth-hero-inner">
+            <div class="auth-brand">
+                <img src="<?= e(asset('assets/images/logo.png')) ?>" alt="" width="48" height="48">
+                <span>QuickBill <em>POS</em></span>
+            </div>
+            <h2>Scan. Bill. Done.</h2>
+            <p>Fast billing, live inventory and camera barcode scanning for your retail counter.</p>
+            <ul class="auth-points">
+                <li><i data-lucide="scan-barcode"></i><span>Scan any barcode with your phone or webcam</span></li>
+                <li><i data-lucide="wallet-cards"></i><span>Split payments across cash, UPI and card</span></li>
+                <li><i data-lucide="boxes"></i><span>Stock updates itself with every sale</span></li>
+                <li><i data-lucide="printer"></i><span>58&nbsp;mm and 80&nbsp;mm thermal receipts</span></li>
+            </ul>
         </div>
+    </section>
 
-      <?php endif; ?>
+    <section class="auth-panel">
+        <form class="auth-card" method="post" action="login.php" novalidate>
+            <div class="auth-card-brand">
+                <img src="<?= e(asset('assets/images/logo.png')) ?>" alt="" width="44" height="44">
+            </div>
+            <h1>Welcome back</h1>
+            <p class="auth-sub">Sign in to open the billing counter.</p>
 
-      <form method="POST" class="login-form">
+            <?php foreach ($notices as $notice): ?>
+                <div class="alert alert-<?= $notice['type'] === 'success' ? 'success' : 'info' ?>">
+                    <i data-lucide="<?= $notice['type'] === 'success' ? 'circle-check' : 'info' ?>"></i>
+                    <div><?= e($notice['message']) ?></div>
+                </div>
+            <?php endforeach; ?>
 
-        <input
-          type="hidden"
-          name="csrf"
-          value="<?= htmlspecialchars($_SESSION['csrf'], ENT_QUOTES, 'UTF-8') ?>">
+            <?php if ($error !== ''): ?>
+                <div class="alert alert-error" role="alert">
+                    <i data-lucide="circle-alert"></i>
+                    <div><?= e($error) ?></div>
+                </div>
+            <?php endif; ?>
 
-        <div class="form-group">
+            <?= csrf_field() ?>
 
-          <label for="username">Username</label>
+            <div class="field">
+                <label for="username">Username</label>
+                <div class="input-icon">
+                    <i data-lucide="user"></i>
+                    <input type="text" id="username" name="username" value="<?= e($username) ?>" maxlength="50"
+                           autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+                </div>
+            </div>
 
-          <div class="login-input">
-            <i data-lucide="user"></i>
+            <div class="field">
+                <label for="password">Password</label>
+                <div class="input-icon">
+                    <i data-lucide="lock"></i>
+                    <input type="password" id="password" name="password" autocomplete="current-password" required>
+                    <button type="button" class="input-icon-btn" id="togglePassword" aria-label="Show password">
+                        <i data-lucide="eye"></i>
+                    </button>
+                </div>
+            </div>
 
-            <input
-              type="text"
-              id="username"
-              name="username"
-              placeholder="Enter username"
-              autocomplete="username"
-              required>
-          </div>
+            <button type="submit" class="btn btn-primary btn-lg btn-block">
+                <i data-lucide="log-in"></i>Sign in
+            </button>
 
-        </div>
+            <p class="auth-foot">Protected area · <?= e(SHOP_NAME) ?></p>
+        </form>
+    </section>
+</main>
 
-        <div class="form-group">
-
-          <label for="password">Password</label>
-
-          <div class="login-input">
-            <i data-lucide="lock"></i>
-
-            <input
-              type="password"
-              id="password"
-              name="password"
-              placeholder="Enter password"
-              autocomplete="current-password"
-              required>
-          </div>
-
-        </div>
-
-        <button type="submit" class="login-button">
-          Sign In
-          <i data-lucide="arrow-right"></i>
-        </button>
-
-      </form>
-
-      <div class="login-footer">
-        Scan. Bill. Pay. Done.
-      </div>
-
-      <div class="login-demo">
-        Default login: <strong>admin</strong> /
-        <strong>admin123</strong>
-      </div>
-
-    </div>
-
-  </div>
-
-  <script>
-    if (window.lucide) {
-      lucide.createIcons();
-    }
-  </script>
-
+<script src="<?= e(asset('assets/vendor/lucide.min.js')) ?>"></script>
+<script>
+    lucide.createIcons();
+    document.getElementById('togglePassword').addEventListener('click', function () {
+        var input = document.getElementById('password');
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        this.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    });
+</script>
 </body>
-
 </html>

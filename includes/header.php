@@ -1,171 +1,114 @@
 <?php
+/**
+ * QuickBill POS — shared page header (HTML head, sidebar and top bar).
+ * File: includes/header.php
+ *
+ * Pages may set before including this file:
+ *   $pageTitle    string  Title shown in the top bar and browser tab
+ *   $pageSubtitle string  Small line under the title (optional)
+ *   $activeNav    string  Key of the sidebar item to highlight
+ *   $bodyClass    string  Extra class for <body> (optional)
+ */
 
-require_once __DIR__ . '/../config/db.php';
-
-auth();
-
-/* Fetch multiple database rows */
-function all($sql, $args = [])
-{
-    global $db;
-
-    $stmt = $db->prepare($sql);
-    $stmt->execute($args);
-
-    return $stmt->fetchAll();
+if (!defined('QB_APP')) {
+    http_response_code(403);
+    exit('Forbidden');
 }
 
-/* Fetch one database row */
-function one($sql, $args = [])
-{
-    global $db;
-
-    $stmt = $db->prepare($sql);
-    $stmt->execute($args);
-
-    return $stmt->fetch();
-}
-
-/* Format Indian currency */
-function money($amount)
-{
-    return '₹' . number_format((float)$amount, 2);
-}
-
-$currentPage = basename($_SERVER['PHP_SELF']);
-
-$navigation = [
-    'dashboard.php' => [
-        'label' => 'Dashboard',
-        'icon' => 'layout-dashboard'
-    ],
-    'pos.php' => [
-        'label' => 'POS Billing',
-        'icon' => 'scan-barcode'
-    ],
-    'products.php' => [
-        'label' => 'Products',
-        'icon' => 'package'
-    ],
-    'inventory.php' => [
-        'label' => 'Inventory',
-        'icon' => 'warehouse'
-    ],
-    'sales.php' => [
-        'label' => 'Sales History',
-        'icon' => 'receipt'
-    ]
-];
-
+$pageTitle = $pageTitle ?? APP_NAME;
+$pageSubtitle = $pageSubtitle ?? '';
+$activeNav = $activeNav ?? '';
+$bodyClass = $bodyClass ?? '';
+$authUser = current_user();
+$initials = strtoupper(mb_substr(preg_replace('/[^A-Za-z ]/', '', $authUser['name'] ?? 'U') ?: 'U', 0, 1));
 ?>
-
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
-
-    <meta charset="UTF-8">
-
-    <meta name="viewport"
-        content="width=device-width, initial-scale=1.0">
-
-    <title>QuickBill POS</title>
-
-    <meta name="theme-color" content="#0f172a">
-
-    <link rel="stylesheet"
-        href="/quickbill-pos/assets/css/style.css?v=1">
-
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
+<?php if (session_url_param() !== ''): ?>
+    <meta name="session-param" content="<?= e(session_url_param()) ?>">
+<?php endif; ?>
+    <meta name="currency-symbol" content="<?= e(CURRENCY_SYMBOL) ?>">
+    <meta name="theme-color" content="#090E1F">
+    <title><?= e($pageTitle) ?> · <?= e(APP_NAME) ?></title>
+    <link rel="icon" type="image/png" href="<?= e(asset('assets/images/logo.png')) ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
-
-    <link rel="preconnect"
-        href="https://fonts.gstatic.com"
-        crossorigin>
-
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-        rel="stylesheet">
-
-    <script src="https://unpkg.com/lucide@latest"></script>
-
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="<?= e(asset('assets/css/style.css')) ?>">
 </head>
+<body class="app <?= e($bodyClass) ?>">
+<div class="app-shell">
+    <?php require __DIR__ . '/sidebar.php'; ?>
 
-<body>
+    <div class="app-main">
+        <header class="topbar">
+            <button type="button" class="icon-btn topbar-menu" id="sidebarToggle" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="false">
+                <i data-lucide="menu"></i>
+            </button>
 
-    <header class="main-header">
-
-        <div class="header-container">
-
-            <a href="dashboard.php" class="brand">
-
-                <div class="brand-icon">
-                    <i data-lucide="shopping-bag"></i>
-                </div>
-
-                <div class="brand-text">
-                    <strong>QuickBill</strong>
-                    <span>POS SYSTEM</span>
-                </div>
-
-            </a>
-
-            <nav class="main-nav">
-
-                <?php foreach ($navigation as $url => $item): ?>
-
-                    <a href="<?= e($url) ?>"
-                        class="<?= $currentPage === $url ? 'active' : '' ?>">
-
-                        <i data-lucide="<?= e($item['icon']) ?>"></i>
-
-                        <span><?= e($item['label']) ?></span>
-
-                    </a>
-
-                <?php endforeach; ?>
-
-            </nav>
-
-            <div class="header-user">
-
-                <div class="user-avatar">
-                    <i data-lucide="user"></i>
-                </div>
-
-                <div class="user-info">
-                    <strong>
-                        <?= e($_SESSION['user']['name'] ?? 'User') ?>
-                    </strong>
-                    <span>Administrator</span>
-                </div>
-
-                <a href="logout.php"
-                    class="logout-link"
-                    title="Logout">
-
-                    <i data-lucide="log-out"></i>
-
-                </a>
-
+            <div class="topbar-title">
+                <h1><?= e($pageTitle) ?></h1>
+                <?php if ($pageSubtitle !== ''): ?>
+                    <p><?= e($pageSubtitle) ?></p>
+                <?php endif; ?>
             </div>
 
-        </div>
+            <div class="topbar-actions">
+                <div class="topbar-clock" id="topbarClock" aria-hidden="true">
+                    <i data-lucide="calendar-clock"></i>
+                    <span><?= e(date('D, d M Y')) ?></span>
+                </div>
 
-    </header>
+                <?php if ($activeNav !== 'pos'): ?>
+                    <a href="pos.php" class="btn btn-primary btn-sm topbar-newsale">
+                        <i data-lucide="scan-barcode"></i><span>New sale</span>
+                    </a>
+                <?php endif; ?>
 
-    <main class="page">
+                <div class="user-menu" id="userMenu">
+                    <button type="button" class="user-menu-trigger" id="userMenuTrigger" aria-haspopup="true" aria-expanded="false">
+                        <span class="avatar"><?= e($initials) ?></span>
+                        <span class="user-menu-name">
+                            <strong><?= e($authUser['name'] ?? '') ?></strong>
+                            <small><?= e(ucfirst($authUser['role'] ?? '')) ?></small>
+                        </span>
+                        <i data-lucide="chevron-down"></i>
+                    </button>
+                    <div class="user-menu-panel" role="menu">
+                        <a href="profile.php" role="menuitem"><i data-lucide="key-round"></i>Change password</a>
+                        <form method="post" action="logout.php">
+                            <?= csrf_field() ?>
+                            <button type="submit" role="menuitem" class="danger"><i data-lucide="log-out"></i>Sign out</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </header>
 
-        <script>
-            document.addEventListener('DOMContentLoaded', function() {
-                if (window.lucide) {
-                    lucide.createIcons();
-                }
-            });
-        </script>
-<div class="video-overlayer">
-        <div class="video-background">
-    <video autoplay muted loop playsinline>
-        <source src="/quickbill-pos/assets/video/sale4.mp4"
-                type="video/mp4">
-    </video>
-</div>
-</div>
+        <main class="content" id="content">
+            <?php if (!empty($authUser['must_change_password']) && $activeNav !== 'profile'): ?>
+                <div class="alert alert-warning">
+                    <i data-lucide="shield-alert"></i>
+                    <div>
+                        <strong>You are still using the demo password.</strong>
+                        Anyone who knows it can open your shop data.
+                        <a href="profile.php">Set your own password now</a>.
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <?php foreach (take_flashes() as $flashMessage): ?>
+                <?php
+                $flashType = in_array($flashMessage['type'], ['success', 'error', 'warning', 'info'], true) ? $flashMessage['type'] : 'info';
+                $flashIcons = ['success' => 'circle-check', 'error' => 'circle-alert', 'warning' => 'triangle-alert', 'info' => 'info'];
+                ?>
+                <div class="alert alert-<?= e($flashType) ?>" data-dismissible>
+                    <i data-lucide="<?= e($flashIcons[$flashType]) ?>"></i>
+                    <div><?= e($flashMessage['message']) ?></div>
+                    <button type="button" class="alert-close" aria-label="Dismiss"><i data-lucide="x"></i></button>
+                </div>
+            <?php endforeach; ?>

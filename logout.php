@@ -1,30 +1,21 @@
-
 <?php
+/**
+ * QuickBill POS — sign out.
+ * File: logout.php
+ * Only accepts a POST with a valid CSRF token so other sites cannot log the
+ * cashier out with a stray link.
+ */
 
-require_once __DIR__ . '/config/db.php';
+define('QB_APP', true);
+require __DIR__ . '/includes/auth.php';
 
-// Clear all session data
-$_SESSION = [];
-
-// Remove session cookie
-if (ini_get('session.use_cookies')) {
-
-    $params = session_get_cookie_params();
-
-    setcookie(
-        session_name(),
-        '',
-        time() - 42000,
-        $params['path'],
-        $params['domain'],
-        $params['secure'],
-        $params['httponly']
-    );
+if (is_post() && current_user()) {
+    csrf_verify();
+    logout_user();
+    session_start();
+    session_regenerate_id(true);
+    flash('success', 'You have been signed out.');
+    redirect('login.php');
 }
 
-// Destroy session
-session_destroy();
-
-// Redirect to login
-header('Location: login.php');
-exit;
+redirect(current_user() ? 'dashboard.php' : 'login.php');

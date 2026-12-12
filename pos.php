@@ -1,641 +1,172 @@
 <?php
+/**
+ * QuickBill POS — billing counter.
+ * File: pos.php
+ *
+ * The page is rendered by PHP; the product grid, cart and scanner are driven by
+ * assets/js/pos.js and assets/js/barcode-scanner.js through the JSON APIs in
+ * /api. All prices and totals shown here come from the server.
+ */
 
-require_once __DIR__ . '/includes/header.php';
+define('QB_APP', true);
+require __DIR__ . '/includes/auth.php';
+require_login();
 
-$products = all("
-    SELECT
-        id,
-        name,
-        sku,
-        barcode,
-        selling_price,
-        gst,
-        stock
-    FROM products
-    ORDER BY name
-");
+$pdo = db();
+$categories = $pdo->query(
+    'SELECT c.id, c.name, COUNT(p.id) AS product_count
+     FROM categories c LEFT JOIN products p ON p.category_id = c.id
+     GROUP BY c.id, c.name ORDER BY c.name'
+)->fetchAll();
 
+$pageTitle = 'POS Billing';
+$pageSubtitle = 'Scan, search or tap products to build the bill';
+$activeNav = 'pos';
+$bodyClass = 'page-pos';
+require __DIR__ . '/includes/header.php';
 ?>
 
-<div class="pos-container">
-
-    <div class="pos-heading">
-
-        <div>
-            <span class="pos-eyebrow">QUICKBILL CHECKOUT</span>
-            <h1 style="color:aqua;">Point of Sale</h1>
-            <p style="color: white;">Scan products, manage your cart and complete sales.</p>
-        </div>
-
-        <div class="pos-status">
-            <span></span>
-            Billing system ready
-        </div>
-
-    </div>
-
-    <div class="pos-layout">
-
-        <!-- PRODUCT SECTION -->
-
-        <section class="pos-products">
-
-            <div class="pos-section-heading">
-
-                <div>
-                    <h2>Products</h2>
-                    <p>Select or scan a product to add it to your cart.</p>
-                </div>
-
-                <span class="product-count">
-                    <?= count($products) ?> Products
-                </span>
-
-            </div>
-
-            <!-- Barcode input -->
-
-            <div class="barcode-section">
-
-                <label for="barcode" class="barcode-label">
-                    <i data-lucide="scan-barcode"></i>
-                    Barcode Scanner Input
-                </label>
-
-                <input
-                    type="text"
-                    id="barcode"
-                    placeholder="Scan or enter barcode and press Enter..."
-                    autocomplete="off"
-                    autofocus>
-
-            </div>
-
-            <!-- Product search -->
-
-            <div class="pos-search-area">
-
+<div class="pos" id="pos">
+    <!-- ================= Catalog ================= -->
+    <section class="pos-catalog" aria-label="Products">
+        <div class="pos-searchbar">
+            <div class="input-icon pos-search">
                 <i data-lucide="search"></i>
-
-                <input
-                    type="text"
-                    id="search"
-                    placeholder="Search product by name, SKU or barcode..."
-                    autocomplete="off">
-
+                <input type="search" id="posSearch" placeholder="Search name, SKU or barcode · Enter adds an exact match"
+                       autocomplete="off" spellcheck="false" maxlength="128" aria-label="Search products">
+                <kbd class="kbd-hint">F2</kbd>
             </div>
-
-            <div id="results" class="pos-results"></div>
-
-            <!-- Camera scanner -->
-
-            <div class="scanner-section">
-
-                <div class="scanner-heading">
-
-                    <div>
-                        <h3>Camera Barcode Scanner</h3>
-                        <p id="scanner-status">Scanner stopped</p>
-                    </div>
-
-                    <span
-                        id="scanner-indicator"
-                        class="scanner-indicator">
-                    </span>
-
-                </div>
-
-                <div id="reader" class="scanner-reader"></div>
-
-                <div class="scanner-controls">
-
-                    <button
-                        type="button"
-                        id="start-scanner">
-
-                        <i data-lucide="camera"></i>
-                        Start Scanning
-
-                    </button>
-
-                    <button
-                        type="button"
-                        id="stop-scanner"
-                        disabled>
-
-                        <i data-lucide="camera-off"></i>
-                        Stop Scanning
-
-                    </button>
-
-                </div>
-
-            </div>
-
-        </section>
-
-        <!-- CART SECTION -->
-
-        <section class="pos-cart-panel">
-
-            <div class="pos-cart-title">
-
-                <div class="cart-icon">
-                    <i data-lucide="shopping-cart"></i>
-                </div>
-
-                <div>
-                    <h2>Current Bill</h2>
-                    <p>Review your selected products</p>
-                </div>
-
-            </div>
-
-            <div class="cart-table-wrapper">
-
-                <table class="pos-cart-table">
-
-                    <thead>
-                        <tr>
-                            <th>Product</th>
-                            <th>Qty</th>
-                            <th>Price</th>
-                            <th>Amount</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-
-                    <tbody id="cart">
-
-                        <tr>
-                            <td colspan="5" class="empty-cart">
-                                <i data-lucide="shopping-basket"></i>
-                                <p>Your cart is empty</p>
-                                <span>Add products to start billing.</span>
-                            </td>
-                        </tr>
-
-                    </tbody>
-
-                </table>
-
-            </div>
-
-            <!-- Bill discount -->
-
-            <div class="bill-discount">
-
-                <label for="bill-disc">
-                    Bill Discount (%)
-                </label>
-
-                <input
-                    type="number"
-                    id="bill-disc"
-                    min="0"
-                    max="100"
-                    step="0.01"
-                    value="0">
-
-            </div>
-
-            <!-- Bill totals -->
-
-            <div class="pos-total-area">
-
-                <div class="total-line">
-                    <span>Subtotal</span>
-                    <strong id="sub">₹0.00</strong>
-                </div>
-
-                <div class="total-line">
-                    <span>Discount</span>
-                    <strong id="discount">₹0.00</strong>
-                </div>
-
-                <div class="total-line">
-                    <span>GST</span>
-                    <strong id="tax">₹0.00</strong>
-                </div>
-
-                <div class="total-line grand-total">
-                    <span>Total Payable</span>
-                    <strong id="total">₹0.00</strong>
-                </div>
-
-            </div>
-
-            <!-- Checkout -->
-
-            <button
-                type="button"
-                id="pay"
-                class="pos-checkout-btn">
-
-                <i data-lucide="credit-card"></i>
-                Proceed to Payment
-
+            <button type="button" class="btn btn-scan" id="openScanner">
+                <i data-lucide="scan-barcode"></i><span>Scan barcode</span>
             </button>
+        </div>
 
-            <!-- Cart actions -->
+        <div class="chip-row" id="categoryChips" role="tablist" aria-label="Categories">
+            <button type="button" class="chip-btn is-active" data-category="" role="tab" aria-selected="true">All products</button>
+            <?php foreach ($categories as $category): ?>
+                <?php if ((int) $category['product_count'] > 0): ?>
+                    <button type="button" class="chip-btn" data-category="<?= (int) $category['id'] ?>" role="tab" aria-selected="false">
+                        <?= e($category['name']) ?>
+                    </button>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </div>
 
-            <div class="pos-action-buttons">
+        <div class="pos-grid" id="productGrid" aria-live="polite">
+            <?php for ($i = 0; $i < 8; $i++): ?>
+                <div class="tile tile-skeleton" aria-hidden="true"></div>
+            <?php endfor; ?>
+        </div>
+        <p class="pos-grid-info muted small" id="gridInfo"></p>
+    </section>
 
-                <button type="button" id="hold">
-                    <i data-lucide="pause"></i>
-                    Hold Bill
+    <!-- ================= Cart ================= -->
+    <aside class="pos-cart" id="cartPanel" aria-label="Current bill">
+        <div class="cart-head">
+            <div>
+                <h2>Current bill</h2>
+                <p class="muted small" id="cartCount">No items</p>
+            </div>
+            <div class="cart-head-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="openHeld" title="Held bills">
+                    <i data-lucide="pause-circle"></i><span>Held</span><em class="count-pill" id="heldCount" hidden>0</em>
                 </button>
-
-                <button type="button" id="retrieve">
-                    <i data-lucide="rotate-ccw"></i>
-                    Retrieve Bill
-                </button>
-
-                <button type="button" id="clear">
+                <button type="button" class="icon-btn danger" id="clearCart" title="Clear bill" aria-label="Clear bill">
                     <i data-lucide="trash-2"></i>
-                    Clear
                 </button>
+                <button type="button" class="icon-btn cart-close" id="closeCart" aria-label="Back to products">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+        </div>
 
+        <div class="cart-customer input-icon">
+            <i data-lucide="user-round"></i>
+            <input type="text" id="customerName" maxlength="120" placeholder="Customer name (optional)" autocomplete="off" aria-label="Customer name">
+        </div>
+
+        <div class="cart-lines" id="cartLines"></div>
+
+        <div class="cart-issues" id="cartIssues" hidden></div>
+
+        <div class="cart-summary">
+            <div class="sum-row"><span>Subtotal</span><strong id="sumSubtotal">—</strong></div>
+
+            <div class="sum-row sum-discount">
+                <span>Discount</span>
+                <div class="discount-control">
+                    <select id="discountType" aria-label="Discount type">
+                        <option value="none">None</option>
+                        <option value="percent">%</option>
+                        <option value="flat"><?= e(CURRENCY_SYMBOL) ?></option>
+                    </select>
+                    <input type="number" id="discountValue" min="0" step="0.01" inputmode="decimal" placeholder="0" aria-label="Discount value" disabled>
+                    <strong id="sumDiscount">—</strong>
+                </div>
             </div>
 
-            <div class="keyboard-hint">
-                Keyboard shortcuts:
-                F1 Search · F2 Barcode · F4 Hold · F5 Retrieve · F8 Pay
-            </div>
+            <div class="sum-row"><span id="sumGstLabel">GST</span><strong id="sumGst">—</strong></div>
+            <div class="sum-row sum-total"><span>Total payable</span><strong id="sumTotal">—</strong></div>
+        </div>
 
-        </section>
+        <div class="cart-actions">
+            <button type="button" class="btn btn-secondary" id="holdBill"><i data-lucide="pause"></i>Hold</button>
+            <a href="checkout.php" class="btn btn-primary btn-lg is-disabled" id="chargeBtn" aria-disabled="true">
+                <i data-lucide="credit-card"></i><span>Charge</span><strong id="chargeTotal"></strong>
+            </a>
+        </div>
+    </aside>
 
-    </div>
-
+    <!-- Mobile: sticky bar that opens the bill -->
+    <button type="button" class="pos-fab" id="openCart">
+        <span><i data-lucide="shopping-cart"></i><span id="fabCount">0 items</span></span>
+        <strong id="fabTotal">—</strong>
+    </button>
 </div>
 
-<!-- PAYMENT MODAL -->
-
-<div id="modal" class="payment-modal" style="display:none;">
-
-    <div class="payment-dialog">
-
-        <div class="payment-header">
-
-            <div class="payment-icon">
-                <i data-lucide="wallet"></i>
+<!-- Hold bill dialog -->
+<div class="modal" id="holdModal" hidden>
+    <div class="modal-dialog modal-sm" role="dialog" aria-modal="true" aria-labelledby="holdModalTitle">
+        <form id="holdForm">
+            <div class="modal-head">
+                <h2 id="holdModalTitle">Hold this bill</h2>
+                <button type="button" class="icon-btn" data-modal-close aria-label="Close"><i data-lucide="x"></i></button>
             </div>
-
-            <div>
-                <h2>Complete Payment</h2>
-                <p>Choose your payment method.</p>
+            <div class="modal-body form-stack">
+                <p class="muted">The bill is saved and the counter is cleared for the next customer. Retrieve it any time from <strong>Held</strong>.</p>
+                <div class="field">
+                    <label for="holdNote">Note</label>
+                    <input type="text" id="holdNote" maxlength="255" placeholder="Optional — e.g. customer went to get wallet">
+                </div>
             </div>
-
-            <button type="button" id="cancel" aria-label="Close payment">
-                &times;
-            </button>
-
-        </div>
-
-        <div class="payment-due">
-            <span>Amount Due</span>
-            <strong id="due">₹0.00</strong>
-        </div>
-
-        <!-- UPI QR -->
-
-        <div class="upi-section">
-
-            <h3>UPI Payment</h3>
-
-            <div id="upi-qr"></div>
-
-            <p id="upi-amount">Scan QR to pay</p>
-
-            <small>
-                Demo payment request only. No bank verification is performed.
-            </small>
-
-        </div>
-
-        <!-- Payment methods -->
-
-        <div class="payment-methods">
-
-            <label>
-                <input
-                    type="number"
-                    id="cash"
-                    min="0"
-                    step="0.01"
-                    value="0">
-                <span>Cash Amount (₹)</span>
-            </label>
-
-            <label>
-                <input
-                    type="number"
-                    id="upi"
-                    min="0"
-                    step="0.01"
-                    value="0">
-                <span>UPI Amount (₹)</span>
-            </label>
-
-            <label>
-                <input
-                    type="number"
-                    id="card"
-                    min="0"
-                    step="0.01"
-                    value="0"
-                    readonly>
-                <span>Card Amount (₹)</span>
-            </label>
-
-        </div>
-
-        <button
-            type="button"
-            id="card-demo-open"
-            class="demo-card-btn">
-
-            <i data-lucide="credit-card"></i>
-            Open Demo Card Payment
-
-        </button>
-
-        <div class="payment-balance">
-
-            <div>
-                <span>Remaining</span>
-                <strong id="remaining">₹0.00</strong>
+            <div class="modal-foot">
+                <button type="button" class="btn btn-ghost" data-modal-close>Cancel</button>
+                <button type="submit" class="btn btn-primary"><i data-lucide="pause"></i>Hold bill</button>
             </div>
-
-            <div>
-                <span>Change</span>
-                <strong id="change">₹0.00</strong>
-            </div>
-
-        </div>
-
-        <div class="payment-actions">
-
-            <button type="button" id="confirm">
-                Confirm Payment
-            </button>
-
-            <button type="button" id="cancel">
-                Cancel
-            </button>
-
-        </div>
-
-        <p class="payment-disclaimer">
-            UPI and card transactions are recorded as demo payments.
-            They are not verified with a bank or payment gateway.
-        </p>
-
+        </form>
     </div>
-
 </div>
 
-<!-- DEMO CARD MODAL -->
-
-<div id="cardModal" class="payment-modal" style="display:none;">
-
-    <div class="demo-card-dialog">
-
-        <div class="demo-card-header">
-
-            <div>
-                <h2>Card Payment</h2>
-                <span class="demo-label">DEMO MODE</span>
-            </div>
-
-            <button
-                type="button"
-                id="card-demo-cancel"
-                aria-label="Close">
-                &times;
-            </button>
-
+<!-- Held bills dialog -->
+<div class="modal" id="heldModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="heldModalTitle">
+        <div class="modal-head">
+            <h2 id="heldModalTitle">Held bills</h2>
+            <button type="button" class="icon-btn" data-modal-close aria-label="Close"><i data-lucide="x"></i></button>
         </div>
-
-        <div class="demo-card-visual">
-
-            <div class="demo-card-top">
-                <span>QUICKBILL</span>
-                <i data-lucide="credit-card"></i>
-            </div>
-
-            <div class="demo-card-number">
-                **** **** **** 4242
-            </div>
-
-            <div class="demo-card-bottom">
-                <span>DEMO CUSTOMER</span>
-                <span>12/30</span>
-            </div>
-
-        </div>
-
-        <div class="demo-amount-box">
-
-            <span>Payment Amount</span>
-            <strong id="card-demo-amount">₹0.00</strong>
-
-        </div>
-
-        <p id="card-demo-message">
-            This is a simulated card transaction. No real payment will occur.
-        </p>
-
-        <div class="demo-card-actions">
-
-            <button
-                type="button"
-                id="card-demo-success">
-                Simulate Successful Payment
-            </button>
-
-            <button
-                type="button"
-                id="card-demo-cancel">
-                Cancel
-            </button>
-
-        </div>
-
+        <div class="modal-body" id="heldList"></div>
     </div>
-
 </div>
 
-<!-- PRODUCT DATA -->
-
-<script>
-    const PRODUCTS = <?= json_encode(
-                            $products,
-                            JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
-                        ) ?>;
-
-    const CSRF = <?= json_encode($_SESSION['csrf']) ?>;
-</script>
-
-<!-- LIBRARIES -->
-
-<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-
-<script src="https://unpkg.com/html5-qrcode"></script>
-
-<!-- MAIN POS JAVASCRIPT -->
-
-<script src="assets/js/script.js"></script>
-
-<!-- CAMERA BARCODE SCANNER -->
-
-<script>
-    let barcodeScanner = null;
-    let scannerRunning = false;
-    let scannerStarting = false;
-
-    const startButton = document.getElementById('start-scanner');
-    const stopButton = document.getElementById('stop-scanner');
-
-    const scannerStatus = document.getElementById('scanner-status');
-    const scannerIndicator = document.getElementById('scanner-indicator');
-
-    function updateScannerUI(running, message) {
-
-        scannerRunning = running;
-
-        scannerStatus.textContent = message;
-
-        scannerIndicator.classList.toggle('active', running);
-
-        startButton.disabled = running || scannerStarting;
-
-        stopButton.disabled = !running;
-    }
-
-    async function startBarcodeScanner() {
-
-        if (scannerRunning || scannerStarting) {
-            return;
-        }
-
-        if (typeof Html5Qrcode === 'undefined') {
-
-            scannerStatus.textContent = 'Scanner library not loaded';
-
-            return;
-        }
-
-        scannerStarting = true;
-
-        startButton.disabled = true;
-
-        scannerStatus.textContent = 'Starting camera...';
-
-        try {
-
-            barcodeScanner = new Html5Qrcode('reader');
-
-            await barcodeScanner.start({
-                    facingMode: 'environment'
-                },
-
-                {
-                    fps: 10,
-
-                    qrbox: {
-                        width: 250,
-                        height: 120
-                    }
-                },
-
-                (decodedText) => {
-
-                    const barcodeInput = document.getElementById('barcode');
-
-                    barcodeInput.value = decodedText;
-
-                    barcodeInput.dispatchEvent(
-                        new KeyboardEvent('keydown', {
-                            key: 'Enter',
-                            bubbles: true
-                        })
-                    );
-
-                    stopBarcodeScanner();
-                },
-
-                () => {}
-            );
-
-            scannerStarting = false;
-
-            updateScannerUI(true, 'Camera scanning is active');
-
-        } catch (error) {
-
-            scannerStarting = false;
-
-            barcodeScanner = null;
-
-            updateScannerUI(
-                false,
-                'Unable to start camera. Check permissions.'
-            );
-
-            console.error('Scanner start error:', error);
-        }
-    }
-
-    async function stopBarcodeScanner() {
-
-        if (scannerStarting) {
-            scannerStatus.textContent = 'Camera is starting. Please wait.';
-            return;
-        }
-
-        if (!barcodeScanner || !scannerRunning) {
-            return;
-        }
-
-        stopButton.disabled = true;
-
-        scannerStatus.textContent = 'Stopping camera...';
-
-        try {
-
-            await barcodeScanner.stop();
-
-            await barcodeScanner.clear();
-
-            barcodeScanner = null;
-
-            updateScannerUI(false, 'Scanner stopped');
-
-        } catch (error) {
-
-            console.error('Scanner stop error:', error);
-
-            scannerStatus.textContent = 'Could not stop scanner';
-
-            stopButton.disabled = false;
-        }
-    }
-
-    startButton.addEventListener('click', startBarcodeScanner);
-
-    stopButton.addEventListener('click', stopBarcodeScanner);
-
-    document.addEventListener('visibilitychange', () => {
-
-        if (document.hidden && scannerRunning) {
-            stopBarcodeScanner();
-        }
-    });
-
-    if (window.lucide) {
-        lucide.createIcons();
-    }
-</script>
-
-<?php require_once __DIR__ . '/includes/footer.php'; ?>
+<?php
+$pageData = [
+    'view'             => 'pos',
+    'categories'       => array_map(static fn ($c) => ['id' => (int) $c['id'], 'name' => $c['name']], $categories),
+    'cart'             => cart_snapshot($pdo),
+    'heldCount'        => held_bill_count($pdo),
+    'pricesIncludeGst' => PRICES_INCLUDE_GST,
+    'defaultGst'       => DEFAULT_GST_PERCENT,
+    'scannerMode'      => 'pos',
+];
+$pageScripts = ['assets/vendor/html5-qrcode.min.js', 'assets/js/barcode-scanner.js', 'assets/js/pos.js'];
+require __DIR__ . '/includes/footer.php';

@@ -1,15 +1,11 @@
-
 <?php
+/**
+ * QuickBill POS — entry point.
+ * File: index.php
+ * Sends signed-in users to the dashboard and everyone else to the login page.
+ */
 
-require_once __DIR__ . '/config/db.php';
+define('QB_APP', true);
+require __DIR__ . '/includes/auth.php';
 
-
-
-if (!empty($_SESSION['user'])) {
-    header('Location: dashboard.php');
-} else {
-    header('Location: login.php');
-}
-
-exit;
-
+redirect(current_user() ? 'dashboard.php' : 'login.php');
